@@ -533,6 +533,29 @@ body {
   justify-content: flex-start;
   gap: 3px;
 }
+.strip-date {
+  flex: 0 0 auto;
+  height: 28px;
+  margin-right: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.strip-date:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.strip-date::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.7;
+}
 .daytab {
   height: 28px;
   padding: 0 10px;
@@ -786,9 +809,9 @@ details.set-card > summary .h-sub {
   justify-content: safe center;
 }
 .board > .col {
-  flex: 0 0 370px;
-  width: 370px;
-  max-width: 370px;
+  flex: 0 0 530px;
+  width: 530px;
+  max-width: 530px;
   height: 100%;
 }
 .board > .empty-board {
@@ -797,8 +820,8 @@ details.set-card > summary .h-sub {
 }
 @media (max-width: 900px) {
   .board > .col {
-    flex-basis: min(370px, 86vw);
-    width: min(370px, 86vw);
-    max-width: min(370px, 86vw);
+    flex-basis: min(530px, 86vw);
+    width: min(530px, 86vw);
+    max-width: min(530px, 86vw);
   }
 }

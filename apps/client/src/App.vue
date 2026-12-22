@@ -348,25 +348,41 @@ const workdayDate = (s: string): string => {
 };
 const todayDate = computed(() => workdayDate(todayStr()));
 const activeDate = ref(todayDate.value);
+// Начало полосы дат: сегодня по умолчанию либо дата, выбранная в календаре.
+const stripBaseDate = ref(todayDate.value);
+const STRIP_FORWARD_DAYS = 10;
 const dateTabs = computed<string[]>(() => {
   const set = new Set<string>();
-  const base = new Date();
-  for (let i = -7; i <= 8; i++) {
+  const p = stripBaseDate.value.split("-").map(Number);
+  const base = new Date(p[0], p[1] - 1, p[2]);
+  for (let i = 0; i <= STRIP_FORWARD_DAYS; i++) {
     const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
     const ds = ymdDate(d);
     if (d.getDay() === 0 || holidays.value.includes(ds)) continue;
     set.add(ds);
   }
-  for (const o of allOrders.value) {
-    const d = o.deliveryDate;
-    if (!d) continue;
-    const dt = new Date(d + "T00:00:00");
-    // Воскресенья и праздники в ленте дат не показываем.
-    if (dt.getDay() === 0 || holidays.value.includes(d)) continue;
-    set.add(d);
-  }
   set.add(workdayDate(activeDate.value));
   return [...set].sort();
+});
+function onStripDateChange(e: Event) {
+  const v = (e.target as HTMLInputElement).value;
+  if (!v) return;
+  const wd = workdayDate(v);
+  stripBaseDate.value = wd;
+  activeDate.value = wd;
+  cashDate.value = wd;
+}
+watch(activeDate, (d) => {
+  if (!d) return;
+  const p = stripBaseDate.value.split("-").map(Number);
+  const base = new Date(p[0], p[1] - 1, p[2]);
+  const end = new Date(
+    base.getFullYear(),
+    base.getMonth(),
+    base.getDate() + STRIP_FORWARD_DAYS,
+  );
+  const cur = new Date(d + "T00:00:00");
+  if (cur < base || cur > end) stripBaseDate.value = workdayDate(d);
 });
 const bottomBar = ref<HTMLElement | null>(null);
 // Центрируем в ленте всегда сегодняшнюю дату; выбор другого дня ленту не сдвигает.
@@ -4350,6 +4366,14 @@ function fmtDateTime(ms: number) {
           {{ dragCount > 1 ? dragCount + " заказов" : "заказ" }}
         </span>
         <div class="daytabs">
+          <input
+            type="date"
+            class="strip-date"
+            :value="activeDate"
+            title="Выбрать дату"
+            aria-label="Выбрать дату"
+            @change="onStripDateChange"
+          />
           <button
             v-for="d in dateTabs"
             :key="d"
