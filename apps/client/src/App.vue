@@ -46,7 +46,11 @@ function applyState(jsonStr: string) {
 }
 
 async function refresh() {
-  applyState(await Svc.GetState());
+  try {
+    applyState(await Svc.GetState());
+  } catch (e) {
+    console.error("refresh state failed", e);
+  }
 }
 
 // ---------- тема (светлая / тёмная) ----------

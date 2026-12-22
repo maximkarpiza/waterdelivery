@@ -47,9 +47,9 @@ impl Client {
         std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
         let db_path = data_dir.join("client_state.db");
         let conn = Self::open(&db_path)?;
+        let _ = conn.execute_batch("PRAGMA journal_mode=WAL;");
         conn.execute_batch(
-            "PRAGMA journal_mode=WAL;
-             CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            "CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, entity TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL);",
         )
         .map_err(|e| e.to_string())?;
@@ -82,7 +82,9 @@ impl Client {
     }
 
     fn open(path: &PathBuf) -> Result<Connection, String> {
-        Connection::open(path).map_err(|e| e.to_string())
+        let conn = Connection::open(path).map_err(|e| e.to_string())?;
+        let _ = conn.busy_timeout(Duration::from_secs(5));
+        Ok(conn)
     }
 
     fn conn(&self) -> Result<Connection, String> {
