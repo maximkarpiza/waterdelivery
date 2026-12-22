@@ -1,7 +1,7 @@
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex;
@@ -348,13 +348,39 @@ impl Client {
 
 type Shared = Arc<Mutex<Client>>;
 
+static CLIENT: OnceLock<Shared> = OnceLock::new();
+static CLIENT_INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Ленивая инициализация состояния клиента по AppHandle.
+/// Не зависит от порядка вызова setup/WebView (важно для Android):
+/// первая же команда создаёт клиент и состояние доступно всем последующим.
+fn ensure_client(app: &AppHandle) -> Result<Shared, String> {
+    if let Some(shared) = CLIENT.get() {
+        return Ok(shared.clone());
+    }
+    let _guard = CLIENT_INIT.lock().map_err(|_| "не удалось инициализировать состояние".to_string())?;
+    if let Some(shared) = CLIENT.get() {
+        return Ok(shared.clone());
+    }
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let mut client = Client::new(&data_dir)?;
+    client.app = Some(app.clone());
+    let shared: Shared = Arc::new(Mutex::new(client));
+    let _ = CLIENT.set(shared.clone());
+    Ok(shared)
+}
+
+
+
 #[tauri::command]
-async fn get_state(state: tauri::State<'_, Shared>) -> Result<String, String> {
+async fn get_state(app: AppHandle) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     Ok(state.lock().await.state_json())
 }
 
 #[tauri::command]
-async fn set_server(state: tauri::State<'_, Shared>, server_url: String) -> Result<String, String> {
+async fn set_server(app: AppHandle, server_url: String) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     c.cfg.db_url = server_url.trim().trim_end_matches('/').to_string();
     c.pool = None;
@@ -364,11 +390,12 @@ async fn set_server(state: tauri::State<'_, Shared>, server_url: String) -> Resu
 
 #[tauri::command]
 async fn request_access(
-    state: tauri::State<'_, Shared>,
+    app: AppHandle,
     name: String,
     device: String,
     platform: String,
 ) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     let pool = match c.ensure_pool().await {
         Ok(p) => p,
@@ -382,10 +409,11 @@ async fn request_access(
 
 #[tauri::command]
 async fn poll_access(
-    state: tauri::State<'_, Shared>,
+    app: AppHandle,
     user_id: String,
     poll_token: String,
 ) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     let pool = match c.ensure_pool().await {
         Ok(p) => p,
@@ -410,10 +438,11 @@ async fn poll_access(
 
 #[tauri::command]
 async fn admin_login_password(
-    state: tauri::State<'_, Shared>,
+    app: AppHandle,
     login: String,
     password: String,
 ) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     let pool = match c.ensure_pool().await {
         Ok(p) => p,
@@ -436,7 +465,8 @@ async fn admin_login_password(
 }
 
 #[tauri::command]
-async fn admin_login(state: tauri::State<'_, Shared>, token: String) -> Result<String, String> {
+async fn admin_login(app: AppHandle, token: String) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     c.cfg.token = token.trim().to_string();
     let _ = c.save_config();
@@ -449,7 +479,8 @@ async fn admin_login(state: tauri::State<'_, Shared>, token: String) -> Result<S
 }
 
 #[tauri::command]
-async fn logout(state: tauri::State<'_, Shared>) -> Result<String, String> {
+async fn logout(app: AppHandle) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     c.cfg.token.clear();
     c.last_err.clear();
@@ -458,7 +489,8 @@ async fn logout(state: tauri::State<'_, Shared>) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn sync(state: tauri::State<'_, Shared>) -> Result<String, String> {
+async fn sync(app: AppHandle) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     c.sync_inner().await;
     Ok(c.state_json())
@@ -466,10 +498,11 @@ async fn sync(state: tauri::State<'_, Shared>) -> Result<String, String> {
 
 #[tauri::command]
 async fn mutate(
-    state: tauri::State<'_, Shared>,
+    app: AppHandle,
     entity: String,
     data: String,
 ) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     if let Err(e) = c.insert_outbox(&entity, &data) {
         c.last_err = e;
@@ -483,9 +516,10 @@ async fn mutate(
 
 #[tauri::command]
 async fn mutate_batch(
-    state: tauri::State<'_, Shared>,
+    app: AppHandle,
     mutations_json: String,
 ) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     let list: Vec<Value> = match serde_json::from_str(&mutations_json) {
         Ok(v) => v,
@@ -512,7 +546,8 @@ async fn mutate_batch(
 }
 
 #[tauri::command]
-async fn history(state: tauri::State<'_, Shared>) -> Result<String, String> {
+async fn history(app: AppHandle) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let c = state.lock().await;
     if c.history.is_empty() {
         Ok(r#"{"ok":true,"orders":[]}"#.to_string())
@@ -522,7 +557,8 @@ async fn history(state: tauri::State<'_, Shared>) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn refresh_history(state: tauri::State<'_, Shared>) -> Result<String, String> {
+async fn refresh_history(app: AppHandle) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     if c.cfg.token.is_empty() {
         return Ok(err_json("нет доступа"));
@@ -547,7 +583,8 @@ async fn refresh_history(state: tauri::State<'_, Shared>) -> Result<String, Stri
 }
 
 #[tauri::command]
-async fn admin_requests(state: tauri::State<'_, Shared>) -> Result<String, String> {
+async fn admin_requests(app: AppHandle) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     let pool = match c.ensure_pool().await {
         Ok(p) => p,
@@ -560,7 +597,8 @@ async fn admin_requests(state: tauri::State<'_, Shared>) -> Result<String, Strin
 }
 
 #[tauri::command]
-async fn admin_approve(state: tauri::State<'_, Shared>, data: String) -> Result<String, String> {
+async fn admin_approve(app: AppHandle, data: String) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     let payload: Value = match serde_json::from_str(&data) {
         Ok(v) => v,
@@ -580,7 +618,8 @@ async fn admin_approve(state: tauri::State<'_, Shared>, data: String) -> Result<
 }
 
 #[tauri::command]
-async fn admin_reject(state: tauri::State<'_, Shared>, user_id: String) -> Result<String, String> {
+async fn admin_reject(app: AppHandle, user_id: String) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     let pool = match c.ensure_pool().await {
         Ok(p) => p,
@@ -596,7 +635,8 @@ async fn admin_reject(state: tauri::State<'_, Shared>, user_id: String) -> Resul
 }
 
 #[tauri::command]
-async fn route_plan(state: tauri::State<'_, Shared>, body: String) -> Result<String, String> {
+async fn route_plan(app: AppHandle, body: String) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     use std::sync::Arc;
     use wd_routing::{
         clamp_radius, parse_plan_request, serialize_plan_result, GeoCache, GeoClient, MemoryGeoCache,
@@ -757,7 +797,8 @@ fn load_plan_orders(snapshot: &Value, req: &wd_routing::PlanRequest) -> Vec<wd_r
 }
 
 #[tauri::command]
-async fn audit_log(state: tauri::State<'_, Shared>) -> Result<String, String> {
+async fn audit_log(app: AppHandle) -> Result<String, String> {
+    let state = ensure_client(&app)?;
     let mut c = state.lock().await;
     let pool = match c.ensure_pool().await {
         Ok(p) => p,
@@ -967,11 +1008,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init());
     builder
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
-            let mut client = Client::new(&data_dir).map_err(std::io::Error::other)?;
-            client.app = Some(app.handle().clone());
-            let shared: Shared = Arc::new(Mutex::new(client));
-            app.manage(shared.clone());
+            let shared = ensure_client(app.handle()).map_err(std::io::Error::other)?;
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 loop {

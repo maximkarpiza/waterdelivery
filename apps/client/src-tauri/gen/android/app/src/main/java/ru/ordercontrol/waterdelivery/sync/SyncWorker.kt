@@ -20,7 +20,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
 
     override fun doWork(): Result {
         return try {
-            when (NativeSync.sync(applicationContext.filesDir.absolutePath)) {
+            when (NativeSync.sync(applicationContext.dataDir.absolutePath)) {
                 1, 0 -> Result.success()
                 else -> Result.retry()
             }

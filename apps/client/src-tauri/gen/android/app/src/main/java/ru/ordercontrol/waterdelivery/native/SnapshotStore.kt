@@ -42,7 +42,8 @@ object SnapshotStore {
         val candidates = LinkedHashSet<File>()
         val filesDir = appContext.filesDir
         val dataDir = appContext.applicationInfo.dataDir?.let { File(it) }
-        candidates.add(File(filesDir, DB_NAME))
+        // Tauri app_data_dir на Android — корень данных приложения (context.dataDir),
+        // поэтому сначала ищем рабочий client_state.db там, затем в filesDir.
         try {
             candidates.add(File(appContext.dataDir, DB_NAME))
         } catch (_: Exception) {
@@ -52,12 +53,13 @@ object SnapshotStore {
             candidates.add(File(it, DB_NAME))
             candidates.add(File(File(it, "files"), DB_NAME))
         }
+        candidates.add(File(filesDir, DB_NAME))
         candidates.firstOrNull { it.isFile && it.length() > 0 }?.let { return it }
 
         val roots = ArrayList<File>()
+        dataDir?.let { roots.add(it) }
         roots.add(filesDir)
         filesDir.parentFile?.let { roots.add(it) }
-        dataDir?.let { roots.add(it) }
         for (root in roots) {
             try {
                 root.listFiles()?.forEach { child ->
