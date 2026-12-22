@@ -7,6 +7,7 @@
 | Облачная БД            | Amvera Managed PostgreSQL, `migrations/` | PostgreSQL 17 + PL/pgSQL (`api.*`), `pgcrypto`                            | Хранение данных, аутентификация, права, синхронизация (снимок + мутации) |
 | Ядро моделей           | `crates/model`                           | Rust, serde                                                               | Модели и JSON-контракты клиента и БД                                     |
 | Доменные правила       | `crates/domain`                          | Rust                                                                      | Цены, тарифы, залог, касса, зарплата, рабочие дни, праздники             |
+| Маршрутизация          | `crates/routing` (`wd-routing`)          | Rust, `reqwest` (rustls), `tokio`, `serde`, `regex`, `rusqlite`           | Геокодер, OSRM, планировщик рейса (группировка, загрузка, TSP, ETA)      |
 | Синхронизация          | `crates/sync`                            | Rust                                                                      | LWW-слияние, локальное применение мутаций к снимку                       |
 | Слой БД                | `crates/db`                              | Rust, `sqlx`, rustls                                                      | Вызовы `api.*` через TLS                                                 |
 | Администрирование      | `crates/admin` (`wd-admin`)              | Rust CLI                                                                  | Миграции, роли, пароль админа, ETL SQLite → PostgreSQL                   |
@@ -50,7 +51,7 @@ Tauri-приложение (Windows / Android)
 - **Цена**: `тариф(количество) × бутыли + pump_price × pumpQty`; индивидуальная цена адреса приоритетнее тарифа; для `kind = exchange` — только помпы. Залог: `depositBottles × settings.deposit` в `order.deposit`. `deposit` и `pump_price` меняет только администратор. Реализация — `crates/domain` (`price_per_bottle`, `order_price`, `deposit_per_bottle`, `pump_price`).
 - **Касса курьера** (доставленные заказы за день): наличные = сумма заказов + залог, безнал/терминал = сумма заказов, касса = наличные − траты, зарплата = бутыли × ставка − вычеты (в `courier_cash` зарплата до вычетов; вычеты отдаются отдельно), «К сдаче» = касса − зарплата. Помпы и залоги в зарплату не входят. Реализация — `courier_cash`.
 - **Статусы заказа**: `new → assigned → sent → received → viewed → delivered`, плюс `cancelled` и мягкое удаление. Назначение и отправка курьеру — разные действия; курьер видит заказ после отправки.
-- **Авто-маршрут**: геокодинг (Geoapify → Nominatim, кэш), группировка остановов, отбор под загрузку, OSRM / TSP + 2-opt/Or-opt, приоритет организаций. Переносится в `crates/domain`/клиент (в `api.route_plan` пока заглушка).
+- **Авто-маршрут**: геокодинг (Geoapify → Nominatim, кэш `GeoCache` в памяти или SQLite), группировка остановов (радиус 100 м), отбор под загрузку, OSRM /trip → /table + TSP (Held-Karp ≤15, иначе nearest neighbour + Or-opt) → /route, приоритет организаций, ETA от `startTime`, ручной остаток `remaining`. Реализация — `crates/routing` (`wd-routing`); интеграция в Tauri-команду `route_plan` — в `apps/client`.
 - **Google Таблица** и переходный мост не переносятся — данные импортируются из текущей SQLite.
 
 ## Репозиторий

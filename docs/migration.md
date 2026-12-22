@@ -5,7 +5,7 @@
 ## Что сделано (22.12.2026)
 
 - [x] Локальный архив старого проекта: `~/.config/waterdelivery/archive/waterdelivery-go-2026-12-22.bundle` и `.zip`, тег `archive-go-wails` в старом репозитории.
-- [x] Создан сервис Amvera Managed PostgreSQL `waterdelivery-db` (region `msk1`, тариф «Начальный», PG 17.5, диск 5 ГБ, superuser, ежедневные бэкапы). Внешний домен `waterdelivery-db-maximkarpyza3.tcp-msk1.amvera.tech` (тип `POSTGRES`) создан.
+- [x] Создан сервис Amvera Managed PostgreSQL `waterdelivery-db` (region `msk1`, тариф «Начальный», PG 17.5, диск 5 ГБ, superuser, ежедневные бэкапы). Внешний домен `<host из ~/.config/waterdelivery/amvera-pg.json>` (тип `POSTGRES`) создан.
 - [x] Миграции `0001_init.sql`, `0002_api.sql`, `0003_fix_rev.sql`: схема `app`, таблицы, триггеры ревизии, роль `wd_client`, права, `api.*` (health, login_admin, request_access, poll_access, snapshot, sync, orders_history, admin_requests, admin_approve, admin_reject, audit).
 - [x] `wd-admin`: migrate, setup-roles, set-admin-password, import-sqlite.
 - [x] Роль `wd_client` настроена (LOGIN, только `api.*`); пароль администратора задан.
@@ -15,16 +15,20 @@
 - [x] Tauri-клиент Windows: фронтенд десктопа (`App.vue`, стили, шрифты) перенесён, `service.ts` через `invoke`; Rust-команды состояния/входа/заявок/синка/мутаций/истории/администрирования; локальная SQLite `client_state.db` (kv+outbox); `cargo build -p waterdelivery-client` и `npm run build` проходят; тест клиентской очереди/синка пройден; окно запускается.
 - [x] Упрощение интерфейса (v0.1.1): новый слой `redesign.css` — экран входа с двумя режимами, боковая навигация, шапка заказов с двумя действиями, упрощённые карточки, скрытие пустых колонок, спокойная полоса дней; фоновая синхронизация раз в 30 секунд после запуска. Проверено на скриншотах окна (вход и главный экран).
 - [x] Android-инициализация Tauri: `npx tauri android init` (`src-tauri/gen/android`), debug APK под `aarch64` собран (universal debug APK).
+- [x] Маршрутизация перенесена в `crates/routing` (геокодер Geoapify→Nominatim с кэшем, OSRM `/trip`→`/table`+TSP→`/route`, кластеризация, загрузка, ETA, организации; 23 теста) и подключена к команде `route_plan` клиента (заказы/настройки из локального снимка, кэш в `client_state.db`).
+- [x] Android-натив перенесён: Kotlin-плагин `WaterNativePlugin` (звонки/журнал/контакты, уведомления, виджеты, обновление APK), Rust-обёртки `water_native.rs`, баннер обновления в интерфейсе Android, уведомления о новых заказах после синхронизации; debug APK пересобран.
+- [x] Исправлен `api.snapshot` (пустой `me`) миграцией `0004_fix_snapshot.sql`; настройки упрощены (свёрнутые секции, убраны лишние блоки).
+- [x] Резервное копирование: `scripts/backup-db.ps1` (pg_dump 17, проверка `pg_restore --list`, ротация 14, журнал) — бэкап создан и проверен; CI `.github/workflows/ci.yml`.
+- [x] Собраны Windows release + NSIS-установщик (`WaterDelivery_0.1.1_x64-setup.exe`) и Android debug APK; проверены скриншотами вход и канбан (пустой и с карточками).
 - [x] Документация нового репозитория: architecture, database, client, development, security, migration, README, AGENTS.
 
 ## Что осталось
 
-1. **Маршруты**: перенести геокодинг (Geoapify→Nominatim, кэш), OSRM-клиент и оптимизацию (TSP/2-opt/Or-opt, группировка, загрузка) в Rust-клиент; заменить заглушку `route_plan`.
-2. **UI клиента**: перенести упрощения на остальные экраны (адреса, касса, отчёты, заявки, настройки) и карточку заказа (сейчас переработаны оболочка, вход и канбан), проверить на реальных данных в заполненный день.
-3. **Android**: `tauri android init`, адаптивная вёрстка под телефон/планшет, Kotlin-плагины Tauri Mobile: перехват звонков/журнал/контакты, уведомления, фоновая синхронизация (WorkManager/foreground service), виджеты, автообновление APK; сборка и проверка на реальных устройствах.
-4. **Релизы**: установщик Windows (NSIS/MSI), автообновление `tauri-plugin-updater`, подпись; Android APK/AAB, подпись и GitHub Releases; CI (GitHub Actions).
-5. **Бэкапы**: скрипт регулярного `pg_dump` с ротацией и проверкой восстановления.
-6. **Переключение**: финальный ETL, перевод пользователей (новые заявки/токены, новый пароль админа), параллельная работа, удаление старого кода с GitHub и пуш новой кодовой базы; финальная сверка отчётов/кассы на реальных данных.
+1. **Проверка на устройстве**: установить Android APK на реальный телефон/эмулятор, проверить разрешения, перехват звонков, уведомления, виджеты, установку обновления; проверить `route_plan` с реальным интернетом (Nominatim/OSRM).
+2. **Фоновая синхронизация Android при закрытом приложении** (WorkManager/foreground service) и автообновление Windows (`tauri-plugin-updater`) — не реализованы.
+3. **Релизы**: подпись Android release APK/AAB, GitHub Releases; CI-шаг сборки Windows/Android.
+4. **Переключение**: финальный ETL, перевод пользователей (новые заявки/токены, новый пароль админа), параллельная работа, замена старого кода на GitHub новой кодовой базой; финальная сверка отчётов/кассы на реальных данных.
+5. **Бэкап по расписанию**: зарегистрировать `scripts/backup-db.ps1` в планировщике Windows (команда в `docs/development.md`).
 
 ## Принятые решения
 

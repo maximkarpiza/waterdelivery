@@ -57,15 +57,22 @@ cargo build -p waterdelivery-client
 .\target\debug\waterdelivery-client.exe
 ```
 
-Tauri CLI доступен через `npx tauri` в `apps/client` (установлен `@tauri-apps/cli`). Сборка установщика: `npm run tauri build` при настроенных зависимостях Windows (WebView2, NSIS/WiX).
+Tauri CLI доступен через `npx tauri` в `apps/client` (установлен `@tauri-apps/cli`). Сборка установщика Windows (NSIS, с вшитой строкой БД):
+`$env:WD_CLIENT_DATABASE_URL = $env:WD_DB_URL; npx tauri build --bundles nsis` → `target\release\bundle\nsis\WaterDelivery_<версия>_x64-setup.exe`.
 
-## CI (план)
+Android debug APK (из `apps/client`):
+`$env:ANDROID_HOME='C:\Android\sdk'; $env:ANDROID_SDK_ROOT='C:\Android\sdk'; $env:NDK_HOME='C:\Android\sdk\ndk\27.0.12077973'; $env:JAVA_HOME='C:\Program Files\Microsoft\jdk-21.0.12.101-hotspot'; npx tauri android build --debug --apk --target aarch64` → `apps\client\src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`.
 
-GitHub Actions: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `npm ci && npm run build` в `apps/client`, сборка Windows; Android — после подключения Tauri Mobile.
+## Бэкапы и CI
+
+- Ручной/плановый бэкап БД: `powershell -ExecutionPolicy Bypass -File scripts\backup-db.ps1` (использует `pg_dump` 17 из `C:\Program Files\PostgreSQL\17\bin`, пароль берёт из `~/.config/waterdelivery/amvera-pg.json`, пишет дампы в `~/.config/waterdelivery/backups`, проверяет `pg_restore --list`, оставляет 14 последних).
+- Расписание (Task Scheduler, ежедневно в 03:00): `schtasks /Create /SC DAILY /TN "WaterDelivery Backup" /TR "powershell -ExecutionPolicy Bypass -File C:\projects\waterdelivery-rs\scripts\backup-db.ps1" /ST 03:00`.
+- Восстановление: `pg_restore -h <host> -p 5432 -U postgres -d waterdelivery --sslmode=prefer --clean --if-exists <dump>` (в пустую/тестовую БД; при необходимости затем `wd-admin migrate`).
+- CI: `.github/workflows/ci.yml` — `cargo test --workspace` и `npm ci && npm run build` в `apps/client` на Windows.
 
 ## Версии
 
-Версия проекта — `0.1.0`. Каждое изменение увеличивает PATCH на 1 (право пользователя); при 100 → MINOR+1, PATCH=0.
+Версия проекта — `0.1.2`. Каждое изменение увеличивает PATCH на 1 (право пользователя); при 100 → MINOR+1, PATCH=0.
 
 ## Данные
 

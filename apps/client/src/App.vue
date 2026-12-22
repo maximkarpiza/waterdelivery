@@ -2586,6 +2586,38 @@ function staffCourierName(u: AnyObj) {
   return users.value.find((x: AnyObj) => x.id === u.courierId)?.name || "—";
 }
 
+// ---------- Android: обновление APK и разрешения ----------
+const isAndroid = /Android/i.test(navigator.userAgent);
+const updateInfo = ref<AnyObj | null>(null);
+const updateBusy = ref(false);
+const updateError = ref("");
+async function checkAppUpdate() {
+  if (!isAndroid) return;
+  try {
+    const res = await Svc.CheckUpdate();
+    if (res && res.available) updateInfo.value = res.info || res;
+  } catch {
+    /* проверка обновлений не должна мешать работе */
+  }
+}
+async function installUpdate() {
+  if (!updateInfo.value) return;
+  updateBusy.value = true;
+  updateError.value = "";
+  try {
+    const res = await Svc.DownloadInstallUpdate(updateInfo.value);
+    if (res && res.ok === false)
+      updateError.value = res.error || "Не удалось скачать обновление";
+    else updateInfo.value = null;
+  } catch (e: any) {
+    updateError.value = String(
+      e?.message || e || "Не удалось скачать обновление",
+    );
+  } finally {
+    updateBusy.value = false;
+  }
+}
+
 // ---------- lifecycle ----------
 let timer: number | undefined;
 onMounted(async () => {
@@ -2599,6 +2631,14 @@ onMounted(async () => {
   serverUrl.value = appState.value.serverUrl || serverUrl.value;
   if (!cashCourierId.value) cashCourierId.value = couriers.value[0]?.id || "";
   if (isAdmin.value) loadRequests();
+  if (isAndroid) {
+    try {
+      await Svc.RequestNativePermissions();
+    } catch {
+      /* разрешения запрашиваются по возможности */
+    }
+    void checkAppUpdate();
+  }
   timer = window.setInterval(async () => {
     if (waiting.value) await pollAccess();
     await refresh();
@@ -3009,6 +3049,25 @@ function fmtDateTime(ms: number) {
     </aside>
 
     <div class="workspace">
+      <div v-if="updateInfo" class="update-banner">
+        <span class="update-text">
+          Доступно обновление
+          <b>{{ updateInfo.versionName || "приложения" }}</b>
+          <template v-if="updateError">
+            — <span class="update-error">{{ updateError }}</span></template
+          >
+        </span>
+        <button
+          class="btn small primary"
+          :disabled="updateBusy"
+          @click="installUpdate"
+        >
+          {{ updateBusy ? "Загрузка…" : "Обновить" }}
+        </button>
+        <button class="btn small ghost" @click="updateInfo = null">
+          Позже
+        </button>
+      </div>
       <!-- ===== Orders / Kanban ===== -->
       <main v-if="tab === 'orders'" class="board-wrap">
         <div class="orders-head">
@@ -3913,10 +3972,10 @@ function fmtDateTime(ms: number) {
           </button>
         </div>
         <div class="settings-grid">
-          <section class="set-card">
-            <h3>Подключение</h3>
-            <div class="field">
-              <label>База данных (строка подключения)</label>
+          <details class="set-card wide">
+            <summary>Подключение к базе данных</summary>
+            <div class="field" style="margin-top: 12px">
+              <label>Строка подключения</label>
               <div class="row">
                 <input
                   v-model="settingsForm.serverUrl"
@@ -3932,7 +3991,7 @@ function fmtDateTime(ms: number) {
               Обычно поле пустое: адрес Amvera PostgreSQL встроен в приложение.
               Строку подключения указывают только для переключения на другую БД.
             </p>
-          </section>
+          </details>
 
           <section class="set-card">
             <h3>Город доставки</h3>
@@ -3949,17 +4008,13 @@ function fmtDateTime(ms: number) {
             </p>
           </section>
 
-          <section class="set-card wide">
-            <h3>
+          <details class="set-card wide">
+            <summary>
               Адреса старта и финиша
-              <span class="h-sub"
-                >— реальные адреса склада, гаража или базы</span
-              >
-            </h3>
-            <p class="hint">
-              Эти адреса выбираются в окне «Авто-маршрут» как начало и конец
-              рейса. Выберите из базы адресов (подсказки при вводе) или введите
-              адрес вручную.
+              <span class="h-sub">— склад, гараж или база</span>
+            </summary>
+            <p class="hint" style="margin-top: 12px">
+              Выбираются в окне «Маршрут» как начало и конец рейса.
             </p>
             <div v-if="places.length" class="places-row places-list">
               <span v-for="p in places" :key="p" class="place-chip real">
@@ -4047,7 +4102,7 @@ function fmtDateTime(ms: number) {
                 Добавить адрес
               </button>
             </div>
-          </section>
+          </details>
 
           <section class="set-card">
             <h3>Тарифы, залог и параметры маршрута</h3>
@@ -4119,9 +4174,9 @@ function fmtDateTime(ms: number) {
             </p>
           </section>
 
-          <section class="set-card">
-            <h3>Карты и переходный период</h3>
-            <div class="field">
+          <details class="set-card">
+            <summary>Карты</summary>
+            <div class="field" style="margin-top: 12px">
               <label>Ключ Geoapify (пусто — OpenStreetMap/Nominatim)</label>
               <input
                 v-model="settingsForm.geoapifyKey"
@@ -4129,29 +4184,17 @@ function fmtDateTime(ms: number) {
                 placeholder="API-ключ Geoapify"
               />
             </div>
-            <div class="field" style="margin-top: 10px">
-              <label
-                >Адрес скрипта дублирования в Google Таблицу (пусто —
-                выключено)</label
-              >
-              <input
-                v-model="settingsForm.bridgeUrl"
-                class="inp"
-                placeholder="https://script.google.com/macros/s/…/exec"
-              />
-            </div>
-          </section>
+          </details>
 
-          <section class="set-card wide">
-            <h3>
+          <details class="set-card wide">
+            <summary>
               Нерабочие дни
-              <span class="h-sub">— праздники, когда служба отдыхает</span>
-            </h3>
-            <p class="hint">
-              Воскресенья — выходные всегда. Добавьте праздничные даты: они
-              исчезнут из ленты дат, а активные заказы на них перенесутся на
-              ближайший рабочий день. Убрать дату можно и правым кликом по ней в
-              нижней ленте.
+              <span class="h-sub">— праздники</span>
+            </summary>
+            <p class="hint" style="margin-top: 12px">
+              Воскресенья — выходные всегда. Праздничные даты переносят заказы
+              на ближайший рабочий день; убрать дату можно правым кликом по ней
+              в ленте дней.
             </p>
             <div v-if="holidays.length" class="places-row places-list">
               <span v-for="d in holidays" :key="d" class="place-chip real">
@@ -4189,14 +4232,14 @@ function fmtDateTime(ms: number) {
                 Убрать дату
               </button>
             </div>
-          </section>
+          </details>
 
-          <section class="set-card wide">
-            <h3>
+          <details class="set-card wide">
+            <summary>
               Оформление
-              <span class="h-sub">— тема интерфейса на этом компьютере</span>
-            </h3>
-            <div class="theme-choice">
+              <span class="h-sub">— тема интерфейса</span>
+            </summary>
+            <div class="theme-choice" style="margin-top: 12px">
               <button
                 type="button"
                 class="theme-opt"
@@ -4242,43 +4285,10 @@ function fmtDateTime(ms: number) {
                 Тёмная
               </button>
             </div>
-            <p class="hint">Применяется сразу и запоминается на этом ПК.</p>
-            <div class="field" style="margin-top: 12px">
-              <label>Цвет темы (акцент)</label>
-              <div class="accent-grid">
-                <button
-                  v-for="a in accentThemes"
-                  :key="a.id"
-                  type="button"
-                  class="accent-opt"
-                  :class="{ on: accentId === a.id }"
-                  :title="a.name"
-                  @click="accentId = a.id"
-                >
-                  <span class="accent-dot" :style="{ background: a.color }">
-                    <svg
-                      v-if="accentId === a.id"
-                      width="11"
-                      height="11"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="3"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    >
-                      <path d="m5 12.5 4.5 4.5L19 7.5" />
-                    </svg>
-                  </span>
-                  {{ a.name }}
-                </button>
-              </div>
-            </div>
             <p class="hint">
-              Выберите один из 10 цветов — кнопки, вкладки, подсветка и карточки
-              перекрасятся сразу; выбор запоминается на этом ПК.
+              Применяется сразу и запоминается на этом компьютере.
             </p>
-          </section>
+          </details>
         </div>
         <div class="settings-actions">
           <button class="btn primary" @click="saveSettings">

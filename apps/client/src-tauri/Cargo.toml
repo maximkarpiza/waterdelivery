@@ -18,6 +18,7 @@ tokio = { workspace = true }
 sqlx = { workspace = true }
 rusqlite = { workspace = true }
 wd-db = { path = "../../../crates/db" }
+wd-routing = { path = "../../../crates/routing" }
 wd-model = { path = "../../../crates/model" }
 wd-domain = { path = "../../../crates/domain" }
 wd-sync = { path = "../../../crates/sync" }

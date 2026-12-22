@@ -27,3 +27,16 @@ export const AdminReject = (userID: string) =>
 export const RoutePlan = (body: string) =>
   invoke<string>("route_plan", { body });
 export const AuditLog = () => invoke<string>("audit_log");
+
+export const CheckUpdate = () => invoke<any>("check_update");
+export const DownloadInstallUpdate = (info: any) =>
+  invoke<any>("download_install_update", {
+    versionName: info?.versionName ?? "",
+    versionCode: info?.versionCode ?? 0,
+    notes: info?.notes ?? "",
+    apkName: info?.apkName ?? "",
+    apkUrl: info?.apkUrl ?? "",
+    sizeBytes: info?.sizeBytes ?? 0,
+  });
+export const RequestNativePermissions = () =>
+  invoke<any>("request_native_permissions");

@@ -19,25 +19,25 @@ apps/client/
 
 ## Команды Tauri (`src-tauri/src/lib.rs`)
 
-| Команда                                  | Аналог старого сервиса | Назначение                                                                                                                         |
-| ---------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `get_state`                              | `GetState`             | Текущее состояние: `serverUrl`, `hasToken`, `snapshot`, `pendingCount`, `lastSyncAt`, `lastError`                                  |
-| `set_server(serverUrl)`                  | `SetServer`            | Сохранить URL подключения (для новой системы — строка PostgreSQL; пустое значение использует `WD_DB_URL` / URL, вшитый при сборке) |
-| `request_access(name, device, platform)` | `RequestAccess`        | Заявка на доступ (`api.request_access`)                                                                                            |
-| `poll_access(userId, pollToken)`         | `PollAccess`           | Опрос заявки; после одобрения сохраняет токен и синхронизирует снимок                                                              |
-| `admin_login_password(login, password)`  | `AdminLoginPassword`   | Вход администратора (`api.login_admin`), сохранение токена, синхронизация                                                          |
-| `admin_login(token)`                     | `AdminLogin`           | Вход по токену                                                                                                                     |
-| `logout`                                 | `Logout`               | Очистка токена (снимок и очередь остаются)                                                                                         |
-| `sync`                                   | `Sync`                 | Отправить outbox (до 500 мутаций) и получить снимок                                                                                |
-| `mutate(entity, data)`                   | `Mutate`               | Добавить мутацию в outbox и синхронизировать                                                                                       |
-| `mutate_batch(mutationsJson)`            | `MutateBatch`          | Добавить пачку мутаций в outbox и синхронизировать                                                                                 |
-| `history`                                | `History`              | Локальный кэш истории доставленных заказов                                                                                         |
-| `refresh_history`                        | `RefreshHistory`       | Загрузить историю (`api.orders_history`) и сохранить локально                                                                      |
-| `admin_requests`                         | `AdminRequests`        | Заявки `pending`                                                                                                                   |
-| `admin_approve(data)`                    | `AdminApprove`         | Подтверждение заявки и синхронизация                                                                                               |
-| `admin_reject(userId)`                   | `AdminReject`          | Отклонение заявки и синхронизация                                                                                                  |
-| `audit_log`                              | `AuditLog`             | Журнал аудита (`api.audit`)                                                                                                        |
-| `route_plan(body)`                       | `RoutePlan`            | Построение маршрута (пока заглушка: перенос геокодинга/OSRM/оптимизации — следующий этап)                                          |
+| Команда                                  | Аналог старого сервиса | Назначение                                                                                                                                                               |
+| ---------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `get_state`                              | `GetState`             | Текущее состояние: `serverUrl`, `hasToken`, `snapshot`, `pendingCount`, `lastSyncAt`, `lastError`                                                                        |
+| `set_server(serverUrl)`                  | `SetServer`            | Сохранить URL подключения (для новой системы — строка PostgreSQL; пустое значение использует `WD_DB_URL` / URL, вшитый при сборке)                                       |
+| `request_access(name, device, platform)` | `RequestAccess`        | Заявка на доступ (`api.request_access`)                                                                                                                                  |
+| `poll_access(userId, pollToken)`         | `PollAccess`           | Опрос заявки; после одобрения сохраняет токен и синхронизирует снимок                                                                                                    |
+| `admin_login_password(login, password)`  | `AdminLoginPassword`   | Вход администратора (`api.login_admin`), сохранение токена, синхронизация                                                                                                |
+| `admin_login(token)`                     | `AdminLogin`           | Вход по токену                                                                                                                                                           |
+| `logout`                                 | `Logout`               | Очистка токена (снимок и очередь остаются)                                                                                                                               |
+| `sync`                                   | `Sync`                 | Отправить outbox (до 500 мутаций) и получить снимок                                                                                                                      |
+| `mutate(entity, data)`                   | `Mutate`               | Добавить мутацию в outbox и синхронизировать                                                                                                                             |
+| `mutate_batch(mutationsJson)`            | `MutateBatch`          | Добавить пачку мутаций в outbox и синхронизировать                                                                                                                       |
+| `history`                                | `History`              | Локальный кэш истории доставленных заказов                                                                                                                               |
+| `refresh_history`                        | `RefreshHistory`       | Загрузить историю (`api.orders_history`) и сохранить локально                                                                                                            |
+| `admin_requests`                         | `AdminRequests`        | Заявки `pending`                                                                                                                                                         |
+| `admin_approve(data)`                    | `AdminApprove`         | Подтверждение заявки и синхронизация                                                                                                                                     |
+| `admin_reject(userId)`                   | `AdminReject`          | Отклонение заявки и синхронизация                                                                                                                                        |
+| `audit_log`                              | `AuditLog`             | Журнал аудита (`api.audit`)                                                                                                                                              |
+| `route_plan(body)`                       | `RoutePlan`            | Построение маршрута (`crates/routing`): заказы и настройки из локального снимка, геокодер Geoapify→Nominatim с кэшем в `client_state.db`, OSRM/`TSP + 2-opt/Or-opt`, ETA |
 
 ## Локальное состояние и офлайн
 
@@ -66,17 +66,19 @@ apps/client/
   - **Навигация**: левая боковая панель (Заказы, Адреса, Касса, Отчёты, Заявки, Настройки), внизу — индикатор синхронизации (клик = синхронизировать) и пользователь с кнопкой выхода. На узких экранах панель становится верхней строкой.
   - **Заказы**: шапка с датой/количеством и двумя действиями («Маршрут», «+ Новый заказ»), поиск, канбан; карточки показывают только адрес, бутыли, сумму, район, заметку и короткие метки (обмен/помпа). Пустые колонки курьеров скрыты, пока нет заказов или перетаскивания; в пустой день выводится одна спокойная заглушка. Дни — компактной полосой под канбаном.
   - Остальные разделы (адреса, касса, отчёты, заявки, настройки, модалки) используют прежнюю логику, но приведены к новым отступам, типографике и спокойным границам.
+- Во вкладках «Касса», «Отчёты», «Заявки», «Настройки», «Адреса» логика прежняя; настройки приведены к спокойному виду: редко используемые блоки («Подключение к базе», «Адреса старта и финиша», «Карты», «Нерабочие дни», «Оформление») свёрнуты в раскрывающиеся секции, убраны выбор 10 акцентных цветов и поле устаревшего моста в Google Таблицу; в карточке заказа секции отделены тонкими линиями.
 - Фоновая синхронизация: при запуске приложения (через 0.5 с) и далее каждые 30 секунд при наличии токена выполняется `sync_inner` (очередь + снимок).
 - Экраны: заказы/канбан, карточка заказа, адреса, районы, касса/траты/вычеты/смены, отчёты, история, пользователи и заявки на доступ, настройки, аудит, маршрут.
 - Адаптация под телефон/планшет и Android-навигация — при дальнейшей доработке Tauri Mobile.
 
-## Android
+## Android-натив (Tauri Mobile)
 
-- `npx tauri android init` выполнен в `apps/client`: проект лежит в `src-tauri/gen/android` (пакет `ru.ordercontrol.waterdelivery`, `MainActivity.kt`).
-- Debug APK под `aarch64` собирается: `npx tauri android build --debug --apk --target aarch64` → `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk` (сборка проверена 22.12.2026; строка подключения `wd_client` вшивается через `WD_CLIENT_DATABASE_URL`).
-- Следующие шаги — Kotlin-плагины Tauri Mobile (перенос из старого `android/`):
-  - перехват звонков (`PhoneStateReceiver`, `CallSync`, `CallRules`), журнал вызовов, контакты;
-  - уведомления о новых заказах, фоновая синхронизация (WorkManager/foreground service);
-  - виджеты `OrdersWidgetProvider` и `UnprocessedWidgetProvider`;
-  - автообновление APK через GitHub Releases (`REQUEST_INSTALL_PACKAGES`, `FileProvider`).
-- Проверка на реальных устройствах (включая MIUI): разрешения, звонки, фон, установка обновлений.
+- Проект Android: `src-tauri/gen/android` (пакет `ru.ordercontrol.waterdelivery`); сборка: `npx tauri android build --debug --apk --target aarch64` → `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk` (строка подключения `wd_client` вшивается через `WD_CLIENT_DATABASE_URL`).
+- Rust-плагин `water-native` (`src-tauri/src/water_native.rs`, `.plugin(water_native::init())`) регистрирует Kotlin `WaterNativePlugin`; из JS доступны команды `invoke`: `notify`, `notify_order`, `notify_summary`, `refresh_widgets`, `get_widget_summary`, `get_order_summary`, `check_update`, `download_install_update`, `open_install_permission`, `can_install`, `request_native_permissions`, `get_native_permissions`, `sync_calls`, `list_calls`, `mark_call_processed`.
+- Kotlin-модули (`gen/android/app/src/main/java/ru/ordercontrol/waterdelivery/`):
+  - `native/PhoneStateReceiver.kt`, `CallStore.kt`, `CallLogReader.kt`, `CallSessionStore.kt`, `PhoneNormalizer.kt`, `WorkSchedule.kt`, `ContactLookup.kt` — перехват звонков RINGING→OFFHOOK→IDLE, журнал вызовов/контакты, локальная SQLite `filesDir/call_records.db`; отвеченный звонок пишется всегда, пропущенный — в рабочее время (будни 08:00–17:00), повторный звонок склеивается с открытой записью.
+  - `native/Notifications.kt` — канал `water_orders`, уведомления о новых заказах/сводке. Rust сам вызывает `notify_order` курьеру при появлении нового `sent`-заказа и `notify_summary` диспетчеру при новых заказах после синхронизации.
+  - `native/SnapshotStore.kt`, `widget/OrdersWidgetProvider.kt`, `widget/UnprocessedWidgetProvider.kt` — два виджета (1×1 заказ и 2×2 счётчик), читают `client_state.db` (`kv.snapshot`); обновляются после синхронизации и `onResume`.
+  - `update/UpdateManager.kt` — проверка GitHub Releases (`MaxKarpyza/waterdelivery`), скачивание APK с проверкой версии, установка через FileProvider (`REQUEST_INSTALL_PACKAGES`); в интерфейсе Android при запуске выполняется проверка и показывается баннер «Доступно обновление» с кнопкой «Обновить».
+  - `request_native_permissions` запрашивает `READ_PHONE_STATE`, `READ_CALL_LOG`, `READ_CONTACTS`, `POST_NOTIFICATIONS` и др. при запуске Android-приложения.
+- Ограничения: на реальном устройстве/эмуляторе пока не проверялись вызовы, разрешения, виджеты и установка APK (нужен подключённый телефон); автозапуск фоновой синхронизации при закрытом приложении (WorkManager/foreground service) ещё не реализован — синхронизация идёт при открытом приложении и раз в 30 секунд.

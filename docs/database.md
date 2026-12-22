@@ -3,7 +3,7 @@
 ## Инстанс
 
 - Сервис Amvera: `waterdelivery-db`, регион `msk1` (Москва), тип CNPG, тариф «Начальный» (ID 15), PostgreSQL 17.5 (`ghcr.io/cloudnative-pg/postgresql:17.5`), 1 инстанс, диск 5 ГБ (VOLUME ID 17), суперпользователь включён, PITR/ежедневные бэкапы Amvera (хранение 5 копий).
-- Внешний домен: `waterdelivery-db-maximkarpyza3.tcp-msk1.amvera.tech`, порт 5432, TLS (`sslmode=prefer`; `verify-full` внешним доменом не поддерживается).
+- Внешний домен: `<host из ~/.config/waterdelivery/amvera-pg.json>`, порт 5432, TLS (`sslmode=prefer`; `verify-full` внешним доменом не поддерживается).
 - База: `waterdelivery`. Владелец/администратор: `postgres` (суперпользователь, только для `wd-admin`). Роль приложения: `wd_client` (LOGIN, без прав на таблицы, только `EXECUTE` на `api.*`).
 - Пароли и строка подключения: `~/.config/waterdelivery/amvera-pg.json` (вне репозитория).
 
@@ -76,11 +76,11 @@
 ## Бэкапы
 
 - Встроенные бэкапы Amvera: PITR 7 дней + 5 ежедневных копий (восстановление в новый сервис через панель Amvera).
-- Собственный дамп (рекомендуется по расписанию на ПК администратора):
+- Собственный дамп: `powershell -ExecutionPolicy Bypass -File scripts\backup-db.ps1` (нужен `pg_dump` версии 17 — установлен в `C:\Program Files\PostgreSQL\17\bin`; PG 16 не умеет дампить сервер 17). Скрипт делает `pg_dump -F c`, проверяет дамп через `pg_restore --list`, пишет журнал `backup.log` и ротирует копии (по умолчанию 14). Ручная команда:
   `pg_dump -h <host> -p 5432 -U postgres -d waterdelivery --sslmode=prefer -F c -f backup_YYYY-MM-DD.dump`
   Восстановление: `pg_restore -h <host> -U postgres -d waterdelivery --sslmode=prefer backup.dump` (в пустую БД; после восстановления — `wd-admin migrate` при необходимости).
 
 ## Подключение
 
-- Приложение: `postgresql://wd_client:<пароль>@waterdelivery-db-maximkarpyza3.tcp-msk1.amvera.tech:5432/waterdelivery?sslmode=prefer` (пароль в окружении/при сборке/в локальной настройке, не в git).
+- Приложение: `postgresql://wd_client:<пароль>@<host из ~/.config/waterdelivery/amvera-pg.json>:5432/waterdelivery?sslmode=prefer` (пароль в окружении/при сборке/в локальной настройке, не в git).
 - Администрирование: то же с пользователем `postgres` (`DATABASE_URL` для `wd-admin`).

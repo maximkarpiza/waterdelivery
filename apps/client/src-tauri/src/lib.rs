@@ -3,9 +3,11 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex;
 use wd_db::DbError;
+
+mod water_native;
 
 const DEFAULT_DB_URL: Option<&str> = option_env!("WD_CLIENT_DATABASE_URL");
 
@@ -29,6 +31,7 @@ pub struct Client {
     last_sync: i64,
     last_err: String,
     pool: Option<(String, sqlx::postgres::PgPool)>,
+    app: Option<AppHandle>,
 }
 
 fn now_ms() -> i64 {
@@ -58,6 +61,7 @@ impl Client {
             last_sync: 0,
             last_err: String::new(),
             pool: None,
+            app: None,
         };
         if let Some(raw) = client.kv_get("config") {
             if let Ok(v) = serde_json::from_str::<Value>(&raw) {
@@ -211,9 +215,11 @@ impl Client {
                     self.last_err = resp.get("error").and_then(Value::as_str).unwrap_or("ошибка синхронизации").to_string();
                     return false;
                 }
+                let old_snapshot = self.snapshot.clone();
                 if let Some(snapshot) = resp.get("snapshot") {
                     self.snapshot = Some(snapshot.clone());
                     let _ = self.kv_set("snapshot", &snapshot.to_string());
+                    self.notify_snapshot_changes(old_snapshot.as_ref(), snapshot).await;
                 }
                 if let Ok(conn) = self.conn() {
                     for (id, _, _) in &rows {
@@ -223,6 +229,7 @@ impl Client {
                 self.last_sync = now_ms();
                 let _ = self.kv_set("lastSync", &self.last_sync.to_string());
                 self.last_err.clear();
+                self.refresh_native_widgets().await;
                 true
             }
             Err(e) => {
@@ -246,6 +253,95 @@ impl Client {
         )
         .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    async fn refresh_native_widgets(&self) {
+        #[cfg(target_os = "android")]
+        if let Some(app) = &self.app {
+            if let Some(native) = app.try_state::<water_native::WaterNative<tauri::Wry>>() {
+                if let Err(e) = native.refresh_widgets().await {
+                    eprintln!("refresh_widgets: {e}");
+                }
+            }
+        }
+    }
+
+    async fn notify_snapshot_changes(&self, old: Option<&Value>, new: &Value) {
+        #[cfg(target_os = "android")]
+        if let Some(app) = &self.app {
+            use std::collections::HashSet;
+            let mut old_status: std::collections::HashMap<String, String> = Default::default();
+            let mut old_ids: HashSet<String> = HashSet::new();
+            if let Some(prev) = old.and_then(|v| v.get("orders")).and_then(Value::as_array) {
+                for o in prev {
+                    if let Some(id) = o.get("id").and_then(Value::as_str) {
+                        old_ids.insert(id.to_string());
+                        old_status.insert(
+                            id.to_string(),
+                            o.get("status").and_then(Value::as_str).unwrap_or("").to_string(),
+                        );
+                    }
+                }
+            }
+            let me = new.get("me").cloned().unwrap_or(Value::Null);
+            let me_id = me.get("id").and_then(Value::as_str).unwrap_or("");
+            let roles: Vec<&str> = me
+                .get("roles")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let orders = new.get("orders").and_then(Value::as_array).cloned().unwrap_or_default();
+
+            if roles.contains(&"courier") && !me_id.is_empty() {
+                let mut sent = 0;
+                for o in &orders {
+                    if sent >= 3 {
+                        break;
+                    }
+                    if o.get("deleted").and_then(Value::as_bool) == Some(true) {
+                        continue;
+                    }
+                    if o.get("courierId").and_then(Value::as_str) != Some(me_id) {
+                        continue;
+                    }
+                    if o.get("status").and_then(Value::as_str) != Some("sent") {
+                        continue;
+                    }
+                    let id = o.get("id").and_then(Value::as_str).unwrap_or("");
+                    if old_status.get(id).map(String::as_str) == Some("sent") {
+                        continue;
+                    }
+                    let _ = water_native::notify_order(
+                        app.clone(),
+                        o.get("addressText").and_then(Value::as_str).map(String::from),
+                        o.get("bottles").and_then(Value::as_i64).map(|v| v as i32),
+                        o.get("phone").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from),
+                        o.get("note").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from),
+                        None,
+                    )
+                    .await;
+                    sent += 1;
+                }
+            }
+
+            if roles.iter().any(|r| *r == "admin" || *r == "dispatcher") {
+                let fresh = orders
+                    .iter()
+                    .filter(|o| {
+                        if o.get("deleted").and_then(Value::as_bool) == Some(true) {
+                            return false;
+                        }
+                        let id = o.get("id").and_then(Value::as_str).unwrap_or("");
+                        !old_ids.contains(id)
+                    })
+                    .count();
+                if fresh > 0 {
+                    let _ = water_native::notify_summary(app.clone(), None).await;
+                }
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = (old, new);
     }
 }
 
@@ -500,9 +596,163 @@ async fn admin_reject(state: tauri::State<'_, Shared>, user_id: String) -> Resul
 
 #[tauri::command]
 async fn route_plan(state: tauri::State<'_, Shared>, body: String) -> Result<String, String> {
-    let _ = state;
-    let _ = body;
-    Ok(err_json("построение маршрута ещё не перенесено в новый клиент"))
+    use std::sync::Arc;
+    use wd_routing::{
+        clamp_radius, parse_plan_request, serialize_plan_result, GeoCache, GeoClient, MemoryGeoCache,
+        OsrmClient, PlanResult, RoutePlanner, SqliteGeoCache,
+    };
+
+    let req = match parse_plan_request(&body) {
+        Ok(r) => r,
+        Err(_) => return Ok(err_json("некорректный json запроса")),
+    };
+
+    let (snapshot, db_path) = {
+        let c = state.lock().await;
+        (c.snapshot.clone(), c.db_path.clone())
+    };
+    let Some(snap) = snapshot else {
+        return Ok(err_json("нет данных для маршрута — сначала синхронизируйтесь"));
+    };
+    let roles: Vec<String> = snap
+        .get("me")
+        .and_then(|m| m.get("roles"))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    if !roles.iter().any(|r| r == "admin" || r == "dispatcher") {
+        return Ok(err_json("нет доступа"));
+    }
+
+    let loaded = load_plan_orders(&snap, &req);
+    let has_source = !req.remaining.is_empty() || !req.order_ids.is_empty() || !req.date.trim().is_empty();
+    if !has_source {
+        return Ok(err_json("укажи дату"));
+    }
+    if loaded.is_empty() && req.remaining.is_empty() {
+        let msg = if req.date.trim().is_empty() {
+            "Список адресов пуст".to_string()
+        } else {
+            format!("Нет заказов на {}", req.date.trim())
+        };
+        let empty = PlanResult {
+            ok: true,
+            message: msg,
+            ..Default::default()
+        };
+        return Ok(serialize_plan_result(&empty).unwrap_or_else(|e| err_json(&e.to_string())));
+    }
+
+    let settings = snap.get("settings").cloned().unwrap_or(Value::Null);
+    let setting = |key: &str| -> String {
+        settings
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let city = setting("city");
+    let service_min = setting("service_min")
+        .parse::<i32>()
+        .ok()
+        .filter(|v| (0..=240).contains(v))
+        .unwrap_or(10);
+    let group_radius = setting("group_radius")
+        .parse::<f64>()
+        .map(clamp_radius)
+        .unwrap_or(100.0);
+    let geo_key = setting("geoapify_key");
+
+    let cache: Arc<dyn GeoCache> = match SqliteGeoCache::open(&db_path) {
+        Ok(c) => Arc::new(c),
+        Err(_) => Arc::new(MemoryGeoCache::default()),
+    };
+    let geo = GeoClient::new(Some(cache), &geo_key);
+    let router = OsrmClient::new();
+    let planner = RoutePlanner::new(Some(geo), Some(router))
+        .with_service_min(service_min)
+        .with_group_radius(group_radius);
+
+    let mut req = req;
+    if req.city.trim().is_empty() {
+        req.city = city;
+    }
+    let input = req.into_plan_input(loaded);
+    let result = planner.plan(input).await;
+    match serialize_plan_result(&result) {
+        Ok(s) => Ok(s),
+        Err(e) => Ok(err_json(&e.to_string())),
+    }
+}
+
+fn load_plan_orders(snapshot: &Value, req: &wd_routing::PlanRequest) -> Vec<wd_routing::PlanOrder> {
+    let empty = Vec::new();
+    let orders = snapshot.get("orders").and_then(Value::as_array).unwrap_or(&empty);
+    let addresses = snapshot.get("addresses").and_then(Value::as_array).unwrap_or(&empty);
+
+    let mut selected: Vec<&Value> = orders
+        .iter()
+        .filter(|o| {
+            if o.get("deleted").and_then(Value::as_bool) == Some(true) {
+                return false;
+            }
+            let status = o.get("status").and_then(Value::as_str).unwrap_or("");
+            if status == "cancelled" || status == "canceled" {
+                return false;
+            }
+            if !req.order_ids.is_empty() {
+                let id = o.get("id").and_then(Value::as_str).unwrap_or("");
+                return req.order_ids.iter().any(|x| x == id);
+            }
+            let date = o.get("deliveryDate").and_then(Value::as_str).unwrap_or("");
+            if date != req.date.trim() {
+                return false;
+            }
+            if status != "new" && status != "assigned" {
+                return false;
+            }
+            let courier = req.courier_id.trim();
+            if !courier.is_empty() {
+                let oc = o.get("courierId").and_then(Value::as_str).unwrap_or("");
+                if !oc.is_empty() && oc != courier {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+    selected.sort_by_key(|o| o.get("createdAt").and_then(Value::as_i64).unwrap_or(0));
+
+    selected
+        .into_iter()
+        .enumerate()
+        .map(|(i, o)| {
+            let address_id = o.get("addressId").and_then(Value::as_str).unwrap_or("");
+            let addr = addresses
+                .iter()
+                .find(|a| a.get("id").and_then(Value::as_str) == Some(address_id));
+            let mut address = o.get("addressText").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if address.is_empty() {
+                if let Some(a) = addr {
+                    address = a.get("canonical").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                }
+            }
+            let is_org = o.get("isOrg").and_then(Value::as_bool).unwrap_or(false)
+                || addr
+                    .and_then(|a| a.get("isOrg"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+            wd_routing::PlanOrder {
+                id: o.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
+                address,
+                qty: o.get("bottles").and_then(Value::as_i64).unwrap_or(0) as i32,
+                number: (i + 1).to_string(),
+                is_org,
+                ..Default::default()
+            }
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -516,6 +766,111 @@ async fn audit_log(state: tauri::State<'_, Shared>) -> Result<String, String> {
         Ok(v) => Ok(v.to_string()),
         Err(_) => Ok(r#"{"ok":false,"audit":[]}"#.to_string()),
     }
+}
+
+#[tauri::command]
+async fn notify(
+    app: AppHandle,
+    title: String,
+    body: String,
+    id: Option<i32>,
+) -> Result<Value, String> {
+    water_native::notify(app, title, body, id).await
+}
+
+#[tauri::command]
+async fn notify_order(
+    app: AppHandle,
+    address: Option<String>,
+    bottles: Option<i32>,
+    phone: Option<String>,
+    note: Option<String>,
+    id: Option<i32>,
+) -> Result<Value, String> {
+    water_native::notify_order(app, address, bottles, phone, note, id).await
+}
+
+#[tauri::command]
+async fn notify_summary(app: AppHandle, id: Option<i32>) -> Result<Value, String> {
+    water_native::notify_summary(app, id).await
+}
+
+#[tauri::command]
+async fn refresh_widgets(app: AppHandle) -> Result<Value, String> {
+    water_native::refresh_widgets(app).await
+}
+
+#[tauri::command]
+async fn get_widget_summary(app: AppHandle) -> Result<Value, String> {
+    water_native::get_widget_summary(app).await
+}
+
+#[tauri::command]
+async fn get_order_summary(app: AppHandle) -> Result<Value, String> {
+    water_native::get_order_summary(app).await
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Value, String> {
+    water_native::check_update(app).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn download_install_update(
+    app: AppHandle,
+    version_name: Option<String>,
+    version_code: Option<i32>,
+    notes: Option<String>,
+    apk_name: Option<String>,
+    apk_url: Option<String>,
+    size_bytes: Option<i64>,
+) -> Result<Value, String> {
+    water_native::download_install_update(
+        app,
+        version_name,
+        version_code,
+        notes,
+        apk_name,
+        apk_url,
+        size_bytes,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn open_install_permission(app: AppHandle) -> Result<Value, String> {
+    water_native::open_install_permission(app).await
+}
+
+#[tauri::command]
+async fn can_install(app: AppHandle) -> Result<Value, String> {
+    water_native::can_install(app).await
+}
+
+#[tauri::command]
+async fn request_native_permissions(app: AppHandle) -> Result<Value, String> {
+    water_native::request_native_permissions(app).await
+}
+
+#[tauri::command]
+async fn get_native_permissions(app: AppHandle) -> Result<Value, String> {
+    water_native::get_native_permissions(app).await
+}
+
+#[tauri::command]
+async fn sync_calls(app: AppHandle, hours: Option<i32>) -> Result<Value, String> {
+    water_native::sync_calls(app, hours).await
+}
+
+#[tauri::command]
+async fn list_calls(app: AppHandle, limit: Option<i32>) -> Result<Value, String> {
+    water_native::list_calls(app, limit).await
+}
+
+#[tauri::command]
+async fn mark_call_processed(app: AppHandle, id: i64) -> Result<Value, String> {
+    water_native::mark_call_processed(app, id).await
 }
 
 #[cfg(test)]
@@ -570,9 +925,11 @@ mod tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(water_native::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            let client = Client::new(&data_dir).map_err(std::io::Error::other)?;
+            let mut client = Client::new(&data_dir).map_err(std::io::Error::other)?;
+            client.app = Some(app.handle().clone());
             let shared: Shared = Arc::new(Mutex::new(client));
             app.manage(shared.clone());
             tauri::async_runtime::spawn(async move {
@@ -607,6 +964,21 @@ pub fn run() {
             admin_reject,
             route_plan,
             audit_log,
+            notify,
+            notify_order,
+            notify_summary,
+            refresh_widgets,
+            get_widget_summary,
+            get_order_summary,
+            check_update,
+            download_install_update,
+            open_install_permission,
+            can_install,
+            request_native_permissions,
+            get_native_permissions,
+            sync_calls,
+            list_calls,
+            mark_call_processed,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WaterDelivery");
