@@ -726,3 +726,16 @@ details.set-card > summary .h-sub {
   color: var(--ink);
   font-weight: 600;
 }
+
+/* Android: не заезжать под статус-бар и полосу жестов */
+@media (max-width: 900px) {
+  .sidebar {
+    padding-top: calc(8px + env(safe-area-inset-top, 0px));
+  }
+  .workspace {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .workspace > .bottombar {
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+}
