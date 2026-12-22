@@ -28,8 +28,19 @@ body,
   margin: 0;
   height: 100%;
 }
+.m-root,
+body.m-body,
+body.m-body #app {
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
+}
+html.m-root {
+  overflow-y: auto;
+}
 body.m-body {
   margin: 0;
+  min-height: 100vh;
   font-family:
     "Segoe UI",
     system-ui,
@@ -40,6 +51,10 @@ body.m-body {
   color: var(--m-ink);
   font-size: 15px;
   line-height: 1.4;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
 }
 button,
 input,

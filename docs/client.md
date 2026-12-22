@@ -84,6 +84,8 @@ apps/client/
 - **Звонки**: кнопка «Звонки» у диспетчера показывает журнал вызовов из нативного `call_records.db` (`invoke("list_calls")`).
 - Сессия и данные — в корневой `client_state.db`; обновление APK поверх сохраняет вход. Проверено на эмуляторе: вход Максима, синхронизация, карточка заказа, назначение курьера касанием (`courier_id` и статус `assigned` в БД), кнопка «Отправить курьеру» в шторке.
 
+- **Прокрутка**: для Android на `<html>`/`<body>` добавляются классы `m-root`/`m-body`, переопределяющие десктопный `overflow: hidden` — списки карточек прокручиваются по вертикали на всю высоту.
+
 ## Android-натив (Tauri Mobile)
 
 - Проект Android: `src-tauri/gen/android` (пакет `ru.ordercontrol.waterdelivery`, `minSdk = 26`); сборка: `npx tauri android build --debug --apk --target aarch64` → `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk` (строка подключения `wd_client` вшивается через `WD_CLIENT_DATABASE_URL`).
