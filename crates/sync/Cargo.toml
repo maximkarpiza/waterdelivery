@@ -1,0 +1,8 @@
+[package]
+name = "wd-sync"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+wd-model = { path = "../model" }
+serde_json.workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "waterdelivery-client"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "waterdelivery_client_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+sqlx = { workspace = true }
+rusqlite = { workspace = true }
+wd-db = { path = "../../../crates/db" }
+wd-model = { path = "../../../crates/model" }
+wd-domain = { path = "../../../crates/domain" }
+wd-sync = { path = "../../../crates/sync" }

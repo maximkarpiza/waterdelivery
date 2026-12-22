@@ -1,0 +1,1556 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Доставка воды — макеты интерфейса</title>
+    <style>
+      :root {
+        --bg: #eef1f5;
+        --panel: #ffffff;
+        --ink: #17202a;
+        --muted: #667085;
+        --line: #e3e8ef;
+        --blue: #2563eb;
+        --blue-soft: #e8f0ff;
+        --amber: #b45309;
+        --amber-soft: #fff4d6;
+        --green: #15803d;
+        --green-soft: #dcfce7;
+        --red: #b91c1c;
+        --red-soft: #fee2e2;
+        --radius: 14px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          "Segoe UI",
+          system-ui,
+          -apple-system,
+          Roboto,
+          Arial,
+          sans-serif;
+        background: #dfe4ea;
+        color: var(--ink);
+        -webkit-font-smoothing: antialiased;
+      }
+      .wrap {
+        max-width: 1480px;
+        margin: 0 auto;
+        padding: 28px 22px 60px;
+      }
+      h1 {
+        font-size: 24px;
+        margin: 0 0 6px;
+      }
+      .sub {
+        color: #475467;
+        margin: 0 0 26px;
+        font-size: 14px;
+      }
+      h2 {
+        font-size: 17px;
+        margin: 34px 0 12px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      h2 .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--blue);
+        display: inline-block;
+      }
+      .note {
+        font-size: 13px;
+        color: #475467;
+        margin: -4px 0 14px;
+        line-height: 1.45;
+      }
+
+      /* ===== desktop app frame ===== */
+      .desktop {
+        background: var(--panel);
+        border-radius: 16px;
+        box-shadow: 0 14px 40px rgba(15, 23, 42, 0.16);
+        overflow: hidden;
+        border: 1px solid #d5dce6;
+      }
+      .titlebar {
+        height: 34px;
+        background: #f7f9fc;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        padding: 0 14px;
+        gap: 8px;
+        font-size: 12px;
+        color: #667085;
+      }
+      .titlebar b {
+        color: #344054;
+        font-weight: 600;
+      }
+      .appbar {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 12px 18px;
+        border-bottom: 1px solid var(--line);
+        background: #fff;
+      }
+      .logo {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-weight: 700;
+        font-size: 15px;
+        white-space: nowrap;
+      }
+      .logo .drop {
+        width: 28px;
+        height: 28px;
+        border-radius: 9px;
+        background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+        display: grid;
+        place-items: center;
+        color: #fff;
+        font-size: 15px;
+      }
+      .daytabs {
+        display: flex;
+        gap: 4px;
+        margin-left: 6px;
+        background: #f2f5f9;
+        padding: 3px;
+        border-radius: 10px;
+      }
+      .daytab {
+        padding: 5px 11px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        color: #475467;
+        cursor: pointer;
+        border: none;
+        background: transparent;
+        white-space: nowrap;
+      }
+      .daytab.active {
+        background: #fff;
+        color: var(--ink);
+        font-weight: 600;
+        box-shadow: 0 1px 3px rgba(16, 24, 40, 0.12);
+      }
+      .daytab .cnt {
+        font-size: 11px;
+        color: #98a2b3;
+        margin-left: 4px;
+      }
+      .spacer {
+        flex: 1;
+      }
+      .search {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        background: #f2f5f9;
+        border: 1px solid transparent;
+        border-radius: 9px;
+        padding: 6px 10px;
+        font-size: 12.5px;
+        color: #667085;
+        width: 210px;
+      }
+      .btn {
+        border: none;
+        border-radius: 9px;
+        padding: 7px 13px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+      }
+      .btn.primary {
+        background: var(--blue);
+        color: #fff;
+      }
+      .btn.ghost {
+        background: #f2f5f9;
+        color: #344054;
+      }
+      .btn.small {
+        padding: 4px 9px;
+        font-size: 11.5px;
+        border-radius: 7px;
+      }
+      .me {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12.5px;
+        color: #344054;
+      }
+      .avatar {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: #dbeafe;
+        color: #1d4ed8;
+        display: grid;
+        place-items: center;
+        font-weight: 700;
+        font-size: 12px;
+      }
+
+      .filters {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 18px;
+        border-bottom: 1px solid var(--line);
+        background: #fbfcfe;
+        font-size: 12.5px;
+        flex-wrap: wrap;
+      }
+      .chip {
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        background: #fff;
+        color: #475467;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .chip.active {
+        background: var(--blue-soft);
+        border-color: #bfdbfe;
+        color: #1d4ed8;
+        font-weight: 600;
+      }
+      .legend {
+        margin-left: auto;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        color: #667085;
+        font-size: 11.5px;
+      }
+      .legend i {
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        border-radius: 3px;
+        margin-right: 4px;
+      }
+
+      .board {
+        display: grid;
+        grid-template-columns: 1.05fr 1fr 1fr;
+        gap: 14px;
+        padding: 16px 18px 20px;
+        background: #f4f6fa;
+      }
+      .col {
+        background: #eef2f7;
+        border-radius: 14px;
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        min-height: 430px;
+        border: 1.5px dashed transparent;
+        transition:
+          background 0.15s,
+          border-color 0.15s;
+      }
+      .col.over {
+        background: #e3edff;
+        border-color: #93b8ff;
+      }
+      .col-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 4px 10px;
+      }
+      .col-title {
+        font-weight: 700;
+        font-size: 13.5px;
+      }
+      .col-count {
+        font-size: 11.5px;
+        background: #fff;
+        color: #667085;
+        border-radius: 999px;
+        padding: 1px 8px;
+        border: 1px solid var(--line);
+      }
+      .col-head .btn {
+        margin-left: auto;
+      }
+      .col-hint {
+        font-size: 11px;
+        color: #8792a2;
+        padding: 0 4px 8px;
+      }
+      .cards {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        flex: 1;
+      }
+
+      .card {
+        background: #fff;
+        border-radius: 11px;
+        padding: 10px 11px 9px;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+        border: 1px solid #e7ebf1;
+        cursor: grab;
+        position: relative;
+        transition:
+          box-shadow 0.15s,
+          transform 0.15s;
+      }
+      .card:hover {
+        box-shadow: 0 6px 16px rgba(16, 24, 40, 0.12);
+        transform: translateY(-1px);
+      }
+      .card.dragging {
+        opacity: 0.45;
+      }
+      .card .addr {
+        font-weight: 700;
+        font-size: 13.5px;
+        line-height: 1.25;
+        padding-right: 16px;
+      }
+      .card .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 7px;
+      }
+      .tag {
+        font-size: 11px;
+        border-radius: 6px;
+        padding: 2px 6px;
+        background: #f2f5f9;
+        color: #475467;
+        white-space: nowrap;
+      }
+      .tag.price {
+        background: #f0fdf4;
+        color: #166534;
+      }
+      .tag.org {
+        background: #fef3c7;
+        color: #92400e;
+      }
+      .tag.time {
+        background: #eef2ff;
+        color: #3730a3;
+      }
+      .tag.note {
+        background: #f8fafc;
+        color: #667085;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .status {
+        margin-top: 8px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .status .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+      }
+      .st-new {
+        color: #475467;
+      }
+      .st-new .dot {
+        background: #98a2b3;
+      }
+      .st-sent {
+        color: var(--amber);
+      }
+      .st-sent .dot {
+        background: #f59e0b;
+      }
+      .st-done {
+        color: var(--green);
+      }
+      .st-done .dot {
+        background: #22c55e;
+      }
+      .card.sent {
+        background: #fffbeb;
+        border-color: #fde68a;
+      }
+      .card.done {
+        background: #f0fdf4;
+        border-color: #bbf7d0;
+      }
+      .card .delivered {
+        position: absolute;
+        right: 9px;
+        top: 9px;
+        color: #16a34a;
+        font-weight: 800;
+        font-size: 12px;
+        display: none;
+      }
+      .card.done .delivered {
+        display: block;
+      }
+      .col-foot {
+        padding-top: 9px;
+      }
+      .send-btn {
+        width: 100%;
+        justify-content: center;
+        background: #fff;
+        border: 1px solid #d0d7e2;
+        color: #344054;
+      }
+      .send-btn.ready {
+        background: var(--blue);
+        border-color: var(--blue);
+        color: #fff;
+      }
+      .send-btn:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+
+      /* detail panel */
+      .drawer {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 360px;
+        background: #fff;
+        border-left: 1px solid var(--line);
+        box-shadow: -16px 0 36px rgba(15, 23, 42, 0.14);
+        transform: translateX(105%);
+        transition: transform 0.2s;
+        z-index: 5;
+        display: flex;
+        flex-direction: column;
+      }
+      .drawer.open {
+        transform: none;
+      }
+      .drawer h3 {
+        margin: 0;
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .drawer .close {
+        border: none;
+        background: #f2f5f9;
+        border-radius: 8px;
+        width: 26px;
+        height: 26px;
+        cursor: pointer;
+        font-size: 14px;
+        color: #475467;
+      }
+      .drawer-body {
+        padding: 14px 16px;
+        display: grid;
+        gap: 10px;
+        overflow: auto;
+      }
+      .field label {
+        display: block;
+        font-size: 11px;
+        color: #667085;
+        margin-bottom: 3px;
+      }
+      .field .val {
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        padding: 8px 10px;
+        font-size: 13px;
+        background: #fbfcfe;
+      }
+      .field .row {
+        display: flex;
+        gap: 8px;
+      }
+      .field .row > * {
+        flex: 1;
+      }
+      .drawer-foot {
+        margin-top: auto;
+        padding: 12px 16px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        gap: 8px;
+      }
+      .drawer-foot .btn {
+        flex: 1;
+        justify-content: center;
+      }
+      .main {
+        position: relative;
+        overflow: hidden;
+      }
+
+      /* ===== android frames ===== */
+      .devices {
+        display: flex;
+        gap: 26px;
+        flex-wrap: wrap;
+        align-items: flex-start;
+      }
+      .phone {
+        width: 308px;
+        flex: 0 0 auto;
+        background: #101828;
+        border-radius: 36px;
+        padding: 10px;
+        box-shadow: 0 16px 36px rgba(15, 23, 42, 0.22);
+      }
+      .screen {
+        background: #f4f6fa;
+        border-radius: 28px;
+        overflow: hidden;
+        height: 620px;
+        display: flex;
+        flex-direction: column;
+        position: relative;
+      }
+      .pstatus {
+        display: flex;
+        justify-content: space-between;
+        padding: 9px 16px 4px;
+        font-size: 11px;
+        color: #475467;
+        font-weight: 600;
+      }
+      .phead {
+        padding: 6px 14px 10px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .phead .ttl {
+        font-weight: 700;
+        font-size: 15px;
+      }
+      .phead .sub2 {
+        font-size: 11px;
+        color: #667085;
+      }
+      .pbody {
+        padding: 0 12px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        overflow: auto;
+        flex: 1;
+      }
+      .pcard {
+        background: #fff;
+        border-radius: 13px;
+        padding: 10px 11px;
+        border: 1px solid #e5e9f0;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+      }
+      .pcard .addr {
+        font-weight: 700;
+        font-size: 13px;
+        line-height: 1.25;
+      }
+      .pcard .line {
+        font-size: 11.5px;
+        color: #475467;
+        margin-top: 4px;
+        line-height: 1.35;
+      }
+      .pcard .top {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 6px;
+      }
+      .pcard .num {
+        font-size: 11px;
+        color: #98a2b3;
+        font-weight: 700;
+      }
+      .pcard.sent {
+        border-left: 4px solid #f59e0b;
+      }
+      .pcard.done {
+        opacity: 0.72;
+        border-left: 4px solid #22c55e;
+      }
+      .pcard.done .addr {
+        text-decoration: line-through;
+        text-decoration-color: #98a2b3;
+      }
+      .btn-deliver {
+        width: 100%;
+        margin-top: 8px;
+        justify-content: center;
+        background: #16a34a;
+        color: #fff;
+        padding: 8px;
+        font-size: 12.5px;
+      }
+      .pill {
+        font-size: 10.5px;
+        font-weight: 700;
+        border-radius: 999px;
+        padding: 2px 8px;
+        white-space: nowrap;
+      }
+      .pill.wait {
+        background: var(--amber-soft);
+        color: var(--amber);
+      }
+      .pill.ok {
+        background: var(--green-soft);
+        color: var(--green);
+      }
+      .pill.info {
+        background: var(--blue-soft);
+        color: #1d4ed8;
+      }
+      .pbar {
+        display: flex;
+        gap: 7px;
+        margin-top: 8px;
+      }
+      .pbar .btn {
+        flex: 1;
+        justify-content: center;
+        padding: 7px;
+        font-size: 12px;
+      }
+      .pfoot {
+        padding: 9px 12px 12px;
+        border-top: 1px solid var(--line);
+        background: #fff;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .pfoot .cash {
+        flex: 1;
+        font-size: 11px;
+        color: #475467;
+        line-height: 1.3;
+      }
+      .pfoot .cash b {
+        display: block;
+        color: var(--ink);
+        font-size: 13px;
+      }
+      .start-banner {
+        background: linear-gradient(135deg, #2563eb, #1d4ed8);
+        color: #fff;
+        border-radius: 14px;
+        padding: 11px 12px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .start-banner b {
+        font-size: 13px;
+        display: block;
+      }
+      .start-banner span {
+        font-size: 11px;
+        opacity: 0.85;
+      }
+      .start-banner .btn {
+        margin-left: auto;
+        background: #fff;
+        color: #1d4ed8;
+        padding: 6px 10px;
+        font-size: 11.5px;
+      }
+
+      /* phone form mock */
+      .fld label {
+        display: block;
+        font-size: 11px;
+        color: #667085;
+        margin: 0 0 4px;
+        font-weight: 600;
+      }
+      .fld .box {
+        background: #fff;
+        border: 1px solid #d9e0ea;
+        border-radius: 10px;
+        padding: 8px 10px;
+        font-size: 13px;
+      }
+      .fld .box.focus {
+        border-color: #93b8ff;
+        box-shadow: 0 0 0 3px #e0ebff;
+      }
+      .qbtns {
+        display: flex;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .qb {
+        flex: 1;
+        background: #fff;
+        border: 1px solid #d9e0ea;
+        border-radius: 9px;
+        padding: 6px 0;
+        text-align: center;
+        font-weight: 700;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .qb.on {
+        background: var(--blue);
+        border-color: var(--blue);
+        color: #fff;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .fchip {
+        border: 1px solid #d9e0ea;
+        background: #fff;
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 11.5px;
+        color: #475467;
+        cursor: pointer;
+      }
+      .fchip.on {
+        background: var(--blue-soft);
+        border-color: #93b8ff;
+        color: #1d4ed8;
+        font-weight: 600;
+      }
+
+      /* foldable */
+      .foldable {
+        width: 900px;
+        max-width: 100%;
+        background: #101828;
+        border-radius: 26px;
+        padding: 12px;
+        box-shadow: 0 16px 36px rgba(15, 23, 42, 0.22);
+        position: relative;
+      }
+      .foldable .hinge {
+        position: absolute;
+        left: 50%;
+        top: 12px;
+        bottom: 12px;
+        width: 2px;
+        background: linear-gradient(#2b3445, #111827, #2b3445);
+        z-index: 3;
+      }
+      .fold-screen {
+        background: #f4f6fa;
+        border-radius: 16px;
+        overflow: hidden;
+        height: 560px;
+        display: flex;
+        flex-direction: column;
+      }
+      .fold-body {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        flex: 1;
+        min-height: 0;
+      }
+      .fold-pane {
+        padding: 12px 14px;
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .fold-pane.left {
+        border-right: 1px solid #dfe5ee;
+      }
+      .fold-note {
+        font-size: 11.5px;
+        color: #667085;
+        margin-top: 2px;
+      }
+      .group-title {
+        font-size: 11px;
+        font-weight: 700;
+        color: #667085;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        margin: 4px 2px 0;
+      }
+
+      .callout {
+        background: #fff;
+        border: 1px solid #d5dce6;
+        border-radius: 12px;
+        padding: 12px 14px;
+        font-size: 12.5px;
+        color: #475467;
+        line-height: 1.5;
+        margin: 12px 0 0;
+      }
+      .callout b {
+        color: var(--ink);
+      }
+      @media (max-width: 940px) {
+        .board {
+          grid-template-columns: 1fr;
+        }
+        .foldable {
+          width: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>Доставка воды — как это может выглядеть</h1>
+      <p class="sub">
+        Минимальные макеты: канбан у диспетчера на десктопе, приложение на
+        телефоне и на складном экране. Карточки на десктопе можно перетаскивать
+        мышкой, клик открывает карточку заказа.
+      </p>
+
+      <h2><span class="dot"></span>Десктоп диспетчера — канбан</h2>
+      <p class="note">
+        Первый столбик — просто адреса. Перетащил мышкой в столбик Антона или
+        Сергея — назначил. Кнопка «Отправить» в столбике курьера отправляет ему
+        назначенные заказы. Жёлтая карточка — отправлен, зелёная — доставлен.
+      </p>
+
+      <div class="desktop">
+        <div class="titlebar">
+          <b>Доставка воды</b><span>·</span><span>диспетчер</span
+          ><span style="margin-left: auto">связь с сервером: есть</span>
+        </div>
+        <div class="appbar">
+          <div class="logo"><span class="drop">💧</span>Доставка воды</div>
+          <div class="daytabs">
+            <button class="daytab">18.12<span class="cnt">12</span></button>
+            <button class="daytab active">
+              19.12<span class="cnt">11</span>
+            </button>
+            <button class="daytab">20.12<span class="cnt">4</span></button>
+            <button class="daytab">21.12<span class="cnt">2</span></button>
+            <button class="daytab">+</button>
+          </div>
+          <div class="spacer"></div>
+          <div class="search">🔍 Адрес, телефон, район…</div>
+          <button class="btn primary">+ Новый заказ</button>
+          <div class="me"><span class="avatar">М</span>Максим</div>
+        </div>
+        <div class="filters">
+          <span style="color: #667085">Показать:</span>
+          <span class="chip active">Все</span>
+          <span class="chip">Не назначены</span>
+          <span class="chip">Антон</span>
+          <span class="chip">Сергей</span>
+          <span class="chip">Только неотправленные</span>
+          <div class="legend">
+            <span><i style="background: #98a2b3"></i>не отправлен</span>
+            <span><i style="background: #f59e0b"></i>отправлен</span>
+            <span><i style="background: #22c55e"></i>доставлен</span>
+          </div>
+        </div>
+        <div class="main">
+          <div class="board" id="board">
+            <div class="col" data-col="pool">
+              <div class="col-head">
+                <span class="col-title">Адреса</span
+                ><span class="col-count" data-count>4</span>
+              </div>
+              <div class="col-hint">
+                Принятые заказы, ещё ни за кем не закреплены
+              </div>
+              <div class="cards" data-cards>
+                <div
+                  class="card"
+                  draggable="true"
+                  data-addr="Артёма 98-119"
+                  data-bottles="2"
+                  data-price="550 ₽"
+                  data-pay="Наличные"
+                  data-time="после 17"
+                  data-district="Вишневского"
+                  data-note="код 20, 2 этаж"
+                >
+                  <div class="addr">Артёма 98-119</div>
+                  <div class="meta">
+                    <span class="tag">2 бут.</span
+                    ><span class="tag price">550 ₽</span
+                    ><span class="tag time">после 17</span
+                    ><span class="tag">Наличные</span>
+                  </div>
+                  <div class="status st-new">
+                    <span class="dot"></span>не отправлен
+                  </div>
+                </div>
+                <div
+                  class="card"
+                  draggable="true"
+                  data-addr="Пушкина 34-818"
+                  data-bottles="2"
+                  data-price="550 ₽"
+                  data-pay="Безнал"
+                  data-time="до 14"
+                  data-district="Центр"
+                  data-note=""
+                >
+                  <div class="addr">Пушкина 34-818</div>
+                  <div class="meta">
+                    <span class="tag">2 бут.</span
+                    ><span class="tag price">550 ₽</span
+                    ><span class="tag time">до 14</span
+                    ><span class="tag">Безнал</span>
+                  </div>
+                  <div class="status st-new">
+                    <span class="dot"></span>не отправлен
+                  </div>
+                </div>
+                <div
+                  class="card"
+                  draggable="true"
+                  data-addr="Гринплаза 1802"
+                  data-bottles="1"
+                  data-price="300 ₽"
+                  data-pay="Наличные"
+                  data-time=""
+                  data-district="Начальный центр"
+                  data-note="офис, ресепшн"
+                >
+                  <div class="addr">Гринплаза 1802</div>
+                  <div class="meta">
+                    <span class="tag">1 бут.</span
+                    ><span class="tag price">300 ₽</span
+                    ><span class="tag org">Организация</span
+                    ><span class="tag">Наличные</span>
+                  </div>
+                  <div class="status st-new">
+                    <span class="dot"></span>не отправлен
+                  </div>
+                </div>
+                <div
+                  class="card"
+                  draggable="true"
+                  data-addr="Лидиевская 24-3"
+                  data-bottles="3"
+                  data-price="0 ₽"
+                  data-pay="Наличные"
+                  data-time=""
+                  data-district="Кировский исполком"
+                  data-note="Макс, цена 0"
+                >
+                  <div class="addr">Лидиевская 24-3</div>
+                  <div class="meta">
+                    <span class="tag">3 бут.</span
+                    ><span class="tag price">0 ₽</span
+                    ><span class="tag">Наличные</span>
+                  </div>
+                  <div class="status st-new">
+                    <span class="dot"></span>не отправлен
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="col" data-col="anton">
+              <div class="col-head">
+                <span class="avatar" style="background: #ede9fe; color: #6d28d9"
+                  >А</span
+                ><span class="col-title">Антон</span
+                ><span class="col-count" data-count>3</span
+                ><button class="btn small primary send-btn ready" data-send>
+                  Отправить
+                </button>
+              </div>
+              <div class="col-hint">Назначенные и отправленные заказы</div>
+              <div class="cards" data-cards>
+                <div
+                  class="card sent"
+                  draggable="true"
+                  data-addr="Шутова 14-98"
+                  data-bottles="2"
+                  data-price="550 ₽"
+                  data-pay="Наличные"
+                  data-time=""
+                  data-district="Широкий"
+                  data-note=""
+                >
+                  <div class="addr">Шутова 14-98</div>
+                  <div class="meta">
+                    <span class="tag">2 бут.</span
+                    ><span class="tag price">550 ₽</span
+                    ><span class="tag">Наличные</span>
+                  </div>
+                  <div class="status st-sent">
+                    <span class="dot"></span>отправлен · получен
+                  </div>
+                </div>
+                <div
+                  class="card sent"
+                  draggable="true"
+                  data-addr="Юбилейный 3, кв 45"
+                  data-bottles="1"
+                  data-price="300 ₽"
+                  data-pay="Наличные"
+                  data-time=""
+                  data-district="Центр"
+                  data-note="код 12"
+                >
+                  <div class="addr">Юбилейный 3, кв 45</div>
+                  <div class="meta">
+                    <span class="tag">1 бут.</span
+                    ><span class="tag price">300 ₽</span
+                    ><span class="tag">Наличные</span>
+                  </div>
+                  <div class="status st-sent">
+                    <span class="dot"></span>отправлен
+                  </div>
+                </div>
+                <div
+                  class="card"
+                  draggable="true"
+                  data-addr="Артёма 159, Зелёная кофейня"
+                  data-bottles="2"
+                  data-price="500 ₽"
+                  data-pay="Наличные"
+                  data-time="до 12"
+                  data-district="Вишневского"
+                  data-note="цена 250 ₽/бут"
+                >
+                  <div class="addr">Артёма 159, Зелёная кофейня</div>
+                  <div class="meta">
+                    <span class="tag">2 бут.</span
+                    ><span class="tag price">500 ₽</span
+                    ><span class="tag org">Организация</span
+                    ><span class="tag time">до 12</span>
+                  </div>
+                  <div class="status st-new">
+                    <span class="dot"></span>не отправлен
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="col" data-col="sergey">
+              <div class="col-head">
+                <span class="avatar" style="background: #dcfce7; color: #15803d"
+                  >С</span
+                ><span class="col-title">Сергей</span
+                ><span class="col-count" data-count>2</span
+                ><button class="btn small primary send-btn ready" data-send>
+                  Отправить
+                </button>
+              </div>
+              <div class="col-hint">Назначенные и отправленные заказы</div>
+              <div class="cards" data-cards>
+                <div
+                  class="card sent"
+                  draggable="true"
+                  data-addr="Артёма 116а-87"
+                  data-bottles="1"
+                  data-price="300 ₽"
+                  data-pay="Наличные"
+                  data-time=""
+                  data-district="Вишневского"
+                  data-note="звонить"
+                >
+                  <div class="addr">Артёма 116а-87</div>
+                  <div class="meta">
+                    <span class="tag">1 бут.</span
+                    ><span class="tag price">300 ₽</span
+                    ><span class="tag">Наличные</span>
+                  </div>
+                  <div class="status st-sent">
+                    <span class="dot"></span>отправлен
+                  </div>
+                </div>
+                <div
+                  class="card done"
+                  draggable="true"
+                  data-addr="Куйбышева 206-28"
+                  data-bottles="1"
+                  data-price="300 ₽"
+                  data-pay="Наличные"
+                  data-time=""
+                  data-district="Куйбышевский"
+                  data-note=""
+                >
+                  <span class="delivered">✓</span>
+                  <div class="addr">Куйбышева 206-28</div>
+                  <div class="meta">
+                    <span class="tag">1 бут.</span
+                    ><span class="tag price">300 ₽</span
+                    ><span class="tag">Наличные</span>
+                  </div>
+                  <div class="status st-done">
+                    <span class="dot"></span>доставлен
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="drawer" id="drawer">
+            <h3>
+              Карточка заказа <button class="close" id="drawerClose">✕</button>
+            </h3>
+            <div class="drawer-body" id="drawerBody"></div>
+            <div class="drawer-foot">
+              <button class="btn ghost">Отмена</button>
+              <button class="btn primary">Сохранить</button>
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      <h2><span class="dot"></span>Android: телефон диспетчера / курьера</h2>
+      <p class="note">
+        На обычном телефоне — карточки. Диспетчер принимает звонок и заполняет
+        минимум полей; курьер видит свои адреса и жмёт «Доставлено».
+      </p>
+      <div class="devices">
+        <div class="phone">
+          <div class="screen">
+            <div class="pstatus"><span>9:41</span><span>▂▄▆ 🔋</span></div>
+            <div class="phead">
+              <div
+                style="
+                  width: 30px;
+                  height: 30px;
+                  border-radius: 50%;
+                  background: #fee2e2;
+                  display: grid;
+                  place-items: center;
+                  color: #b91c1c;
+                "
+              >
+                ✆
+              </div>
+              <div>
+                <div class="ttl" style="font-size: 13.5px">
+                  Входящий · +7 949 321-36-54
+                </div>
+                <div class="sub2">принят · 1 мин 12 с</div>
+              </div>
+            </div>
+            <div class="pbody">
+              <div class="fld">
+                <label>Адрес</label>
+                <div class="box focus">Артёма 98-119</div>
+                <div class="chips">
+                  <span class="fchip on">Артёма 98-119</span
+                  ><span class="fchip">Артёма 98-427</span
+                  ><span class="fchip">Артёма 98-309</span>
+                </div>
+              </div>
+              <div class="fld">
+                <label>Бутыли</label>
+                <div class="qbtns">
+                  <span class="qb">1</span><span class="qb on">2</span
+                  ><span class="qb">3</span><span class="qb">4</span
+                  ><span class="qb">…</span>
+                </div>
+              </div>
+              <div class="fld">
+                <label>Оплата</label>
+                <div class="chips">
+                  <span class="fchip on">Наличные</span
+                  ><span class="fchip">Безнал</span
+                  ><span class="fchip">Терминал</span>
+                </div>
+              </div>
+              <div class="fld">
+                <label>День доставки</label>
+                <div class="chips">
+                  <span class="fchip on">Завтра</span
+                  ><span class="fchip">Послезавтра</span
+                  ><span class="fchip">Пн</span
+                  ><span class="fchip">Другой</span>
+                </div>
+              </div>
+              <div class="pbar">
+                <button class="btn ghost">Антон ▾</button
+                ><button class="btn primary">Сохранить · 550 ₽</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="phone">
+          <div class="screen">
+            <div class="pstatus"><span>9:41</span><span>▂▄▆ 🔋</span></div>
+            <div class="phead">
+              <div>
+                <div class="ttl">Мои заказы</div>
+                <div class="sub2">Антон · 19.12 · 5 адресов</div>
+              </div>
+              <span class="pill ok" style="margin-left: auto"
+                >Загрузился ✓</span
+              >
+            </div>
+            <div class="pbody">
+              <div class="pcard sent">
+                <div class="top">
+                  <div class="addr">1. Шутова 14-98</div>
+                  <span class="pill wait">новый</span>
+                </div>
+                <div class="line">2 бут. · 550 ₽ наличными · Широкий</div>
+                <button class="btn btn-deliver">Доставлено</button>
+              </div>
+              <div class="pcard sent">
+                <div class="top">
+                  <div class="addr">2. Юбилейный 3, кв 45</div>
+                  <span class="pill info">до 13</span>
+                </div>
+                <div class="line">
+                  1 бут. · 300 ₽ наличными · Центр<br />код 12, позвонить за 10
+                  мин
+                </div>
+                <button class="btn btn-deliver">Доставлено</button>
+              </div>
+              <div class="pcard done">
+                <div class="top">
+                  <div class="addr">3. Куйбышева 206-28</div>
+                  <span class="pill ok">доставлен</span>
+                </div>
+                <div class="line">1 бут. · 300 ₽ наличными · Куйбышевский</div>
+              </div>
+              <div class="pcard">
+                <div class="top">
+                  <div class="addr">4. Замена (брак)</div>
+                  <span class="pill info">0 ₽</span>
+                </div>
+                <div class="line">Артёма 142-8 · 1 бут. · в зарплату</div>
+                <button class="btn btn-deliver">Доставлено</button>
+              </div>
+            </div>
+            <div class="pfoot">
+              <div class="cash">
+                <b>Касса: 850 ₽</b>3 бутыли · зарплата 45 ₽
+              </div>
+              <button class="btn ghost small">Трата</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="phone">
+          <div class="screen">
+            <div class="pstatus"><span>9:41</span><span>▂▄▆ 🔋</span></div>
+            <div class="phead">
+              <div>
+                <div class="ttl">Помощник · Андрей</div>
+                <div class="sub2">курьер Антон · 19.12</div>
+              </div>
+            </div>
+            <div class="pbody">
+              <div class="pcard">
+                <div class="top">
+                  <div class="addr">Шутова 14-98</div>
+                  <span class="pill info">2 бут.</span>
+                </div>
+                <div class="line">подъезд 2, 3 этаж · 550 ₽ наличными</div>
+                <div class="line" style="margin-top: 6px; color: #667085">
+                  Отнёс: <b>2</b> бут.
+                </div>
+              </div>
+              <div class="pcard">
+                <div class="top">
+                  <div class="addr">Юбилейный 3, кв 45</div>
+                  <span class="pill info">1 бут.</span>
+                </div>
+                <div class="line">код 12, позвонить за 10 мин</div>
+                <div class="line" style="margin-top: 6px; color: #667085">
+                  Отнёс: <b>1</b> бут.
+                </div>
+              </div>
+              <div class="pcard" style="background: #f8fafc">
+                <div class="line" style="margin: 0">
+                  Только посмотреть, куда нести. Отмечать «доставлено» может
+                  только курьер.
+                </div>
+              </div>
+            </div>
+            <div class="pfoot">
+              <div class="cash">
+                <b>Ставка: 20 ₽ / бут.</b>Отмечено 3 бут. · 60 ₽
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <h2>
+        <span class="dot"></span>Android на складном / широком экране (второй
+        диспетчер)
+      </h2>
+      <p class="note">
+        На раскладном экране две панели рядом: слева — список адресов/заказов,
+        справа — канбан по курьерам и выбранный заказ. Тот же код, просто
+        широкая раскладка.
+      </p>
+      <div class="foldable">
+        <div class="hinge"></div>
+        <div class="fold-screen">
+          <div class="pstatus" style="padding: 9px 16px 4px">
+            <span>9:41</span><span>▂▄▆ 🔋</span>
+          </div>
+          <div class="phead" style="padding: 2px 16px 8px">
+            <span class="ttl">Доставка воды · 19.12</span>
+            <span class="daytabs" style="margin-left: 10px"
+              ><span class="daytab">18.12</span
+              ><span class="daytab active">19.12</span
+              ><span class="daytab">20.12</span></span
+            >
+            <span class="pill ok" style="margin-left: auto">связь есть</span>
+          </div>
+          <div class="fold-body">
+            <div class="fold-pane left">
+              <div class="phead" style="padding: 0">
+                <div class="ttl" style="font-size: 13.5px">Новые адреса</div>
+                <span class="col-count" style="margin-left: auto">4</span>
+              </div>
+              <div class="fold-note">
+                Перетащите карточку вправо или нажмите на неё, чтобы открыть
+                карточку заказа.
+              </div>
+              <div class="pcard">
+                <div class="top">
+                  <div class="addr">Артёма 98-119</div>
+                  <span class="pill info">2 бут.</span>
+                </div>
+                <div class="line">550 ₽ наличными · после 17 · Вишневского</div>
+              </div>
+              <div class="pcard">
+                <div class="top">
+                  <div class="addr">Пушкина 34-818</div>
+                  <span class="pill info">2 бут.</span>
+                </div>
+                <div class="line">550 ₽ безнал · до 14 · Центр</div>
+              </div>
+              <div class="pcard">
+                <div class="top">
+                  <div class="addr">Гринплаза 1802</div>
+                  <span class="pill info">1 бут.</span>
+                </div>
+                <div class="line">
+                  300 ₽ наличными · организация · Начальный центр
+                </div>
+              </div>
+              <div class="pcard">
+                <div class="top">
+                  <div class="addr">Лидиевская 24-3</div>
+                  <span class="pill info">3 бут.</span>
+                </div>
+                <div class="line">0 ₽ · Кировский исполком · Макс</div>
+              </div>
+            </div>
+            <div class="fold-pane">
+              <div class="phead" style="padding: 0">
+                <div class="ttl" style="font-size: 13.5px">Антон</div>
+                <span class="col-count" style="margin-left: 6px">3</span
+                ><button
+                  class="btn small primary send-btn ready"
+                  style="margin-left: auto; width: auto"
+                >
+                  Отправить
+                </button>
+              </div>
+              <div class="pcard sent">
+                <div class="top">
+                  <div class="addr">Шутова 14-98</div>
+                  <span class="pill wait">отправлен</span>
+                </div>
+                <div class="line">2 бут. · 550 ₽ · Широкий</div>
+              </div>
+              <div class="pcard sent">
+                <div class="top">
+                  <div class="addr">Юбилейный 3, кв 45</div>
+                  <span class="pill wait">отправлен</span>
+                </div>
+                <div class="line">1 бут. · 300 ₽ · Центр</div>
+              </div>
+              <div class="pcard">
+                <div class="top">
+                  <div class="addr">Артёма 159, Зелёная кофейня</div>
+                  <span class="pill info">2 бут.</span>
+                </div>
+                <div class="line">500 ₽ (250/бут) · организация · до 12</div>
+              </div>
+              <div class="group-title" style="margin-top: 6px">Сергей · 2</div>
+              <div class="pcard sent">
+                <div class="top">
+                  <div class="addr">Артёма 116а-87</div>
+                  <span class="pill wait">отправлен</span>
+                </div>
+                <div class="line">1 бут. · 300 ₽ · Вишневского</div>
+              </div>
+              <div class="pcard done">
+                <div class="top">
+                  <div class="addr">Куйбышева 206-28</div>
+                  <span class="pill ok">доставлен</span>
+                </div>
+                <div class="line">1 бут. · 300 ₽ · Куйбышевский</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout">
+        <b>Что можно менять:</b> состав столбиков (имена курьеров), какие поля
+        показывать на карточке, где кнопка «Отправить» (в столбике или на
+        карточке), цвета статусов, нужен ли отдельный столбик «Отправленные».
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        const drawer = document.getElementById("drawer");
+        const body = document.getElementById("drawerBody");
+        const board = document.getElementById("board");
+        let dragged = null;
+
+        function updateCols() {
+          board.querySelectorAll(".col").forEach((col) => {
+            const cards = col.querySelectorAll(".card");
+            col.querySelector("[data-count]").textContent = cards.length;
+            const btn = col.querySelector("[data-send]");
+            if (btn) {
+              const pending = [...cards].filter(
+                (c) =>
+                  !c.classList.contains("sent") &&
+                  !c.classList.contains("done"),
+              ).length;
+              btn.disabled = pending === 0;
+              btn.classList.toggle("ready", pending > 0);
+              btn.textContent = pending
+                ? "Отправить (" + pending + ")"
+                : "Отправлено";
+            }
+          });
+        }
+
+        board.querySelectorAll(".card").forEach((card) => {
+          card.addEventListener("dragstart", (e) => {
+            dragged = card;
+            card.classList.add("dragging");
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData(
+              "text/plain",
+              card.querySelector(".addr").textContent,
+            );
+          });
+          card.addEventListener("dragend", () => {
+            card.classList.remove("dragging");
+            dragged = null;
+          });
+          card.addEventListener("click", () => {
+            if (card.dataset.justDragged) {
+              delete card.dataset.justDragged;
+              return;
+            }
+            openDrawer(card);
+          });
+        });
+
+        board.querySelectorAll(".col").forEach((col) => {
+          col.addEventListener("dragover", (e) => {
+            e.preventDefault();
+            col.classList.add("over");
+          });
+          col.addEventListener("dragleave", () => col.classList.remove("over"));
+          col.addEventListener("drop", (e) => {
+            e.preventDefault();
+            col.classList.remove("over");
+            if (!dragged) return;
+            dragged.dataset.justDragged = "1";
+            col.querySelector("[data-cards]").appendChild(dragged);
+            setTimeout(() => delete dragged?.dataset.justDragged, 50);
+            updateCols();
+          });
+        });
+
+        board.querySelectorAll("[data-send]").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const col = btn.closest(".col");
+            if (col.dataset.col === "pool") return;
+            col.querySelectorAll(".card").forEach((card) => {
+              if (
+                card.classList.contains("sent") ||
+                card.classList.contains("done")
+              )
+                return;
+              card.classList.remove("done");
+              card.classList.add("sent");
+              const st = card.querySelector(".status");
+              st.className = "status st-sent";
+              st.innerHTML = '<span class="dot"></span>отправлен';
+            });
+            updateCols();
+          });
+        });
+
+        function openDrawer(card) {
+          const d = card.dataset;
+          body.innerHTML = `
+      <div class="field"><label>Адрес</label><div class="val">${d.addr}</div></div>
+      <div class="field"><label>Район</label><div class="val">${d.district || "—"}</div></div>
+      <div class="field"><label>Телефон</label><div class="val">+7 949 321-36-54</div></div>
+      <div class="field"><div class="row">
+        <div><label>Бутыли</label><div class="val">${d.bottles}</div></div>
+        <div><label>Цена</label><div class="val">${d.price}</div></div>
+        <div><label>Оплата</label><div class="val">${d.pay}</div></div>
+      </div></div>
+      <div class="field"><div class="row">
+        <div><label>Время</label><div class="val">${d.time || "в любое"}</div></div>
+        <div><label>День</label><div class="val">19.12</div></div>
+      </div></div>
+      <div class="field"><label>Примечание</label><div class="val">${d.note || "—"}</div></div>
+    `;
+          drawer.classList.add("open");
+        }
+        document.getElementById("drawerClose").onclick = () =>
+          drawer.classList.remove("open");
+        updateCols();
+      })();
+    </script>
+  </body>
+</html>

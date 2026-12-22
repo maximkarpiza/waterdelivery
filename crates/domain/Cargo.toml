@@ -1,0 +1,11 @@
+[package]
+name = "wd-domain"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+wd-model = { path = "../model" }
+serde_json.workspace = true
+chrono.workspace = true
+serde.workspace = true
+
