@@ -739,3 +739,31 @@ details.set-card > summary .h-sub {
     padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* Канбан: фиксированная ширина колонок и центрирование, если колонок мало */
+.board {
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  justify-content: center;
+  justify-content: safe center;
+}
+.board > .col {
+  flex: 0 0 320px;
+  width: 320px;
+  max-width: 320px;
+  height: 100%;
+}
+.board > .empty-board {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .board > .col {
+    flex-basis: min(320px, 86vw);
+    width: min(320px, 86vw);
+    max-width: min(320px, 86vw);
+  }
+}
