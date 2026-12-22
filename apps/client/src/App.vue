@@ -2222,7 +2222,7 @@ async function saveHolidays(list: string[]) {
     value: JSON.stringify([...new Set(list)].sort()),
   });
 }
-// Убрать дату из рабочих: добавить в holidays и перенести активные заказы
+// Сделать день выходным: добавить в holidays и перенести активные заказы
 // на ближайший рабочий день.
 async function addHolidayDate(date: string): Promise<boolean> {
   const d = String(date || "").trim();
@@ -2253,8 +2253,8 @@ async function addHolidayDate(date: string): Promise<boolean> {
   if (cashDate.value === d) cashDate.value = target;
   showToast(
     activeIds.length
-      ? `Дата ${fmtDate(d)} убрана: заказы (${activeIds.length}) перенесены на ${fmtDate(target)}`
-      : `Дата ${fmtDate(d)} убрана из рабочих`,
+      ? `Выходной ${fmtDate(d)} добавлен: заказы (${activeIds.length}) перенесены на ${fmtDate(target)}`
+      : `Выходной ${fmtDate(d)} добавлен`,
   );
   return true;
 }
@@ -2264,13 +2264,13 @@ async function addHoliday() {
 }
 async function removeHoliday(d: string) {
   await saveHolidays(holidays.value.filter((x) => x !== d));
-  showToast(`Дата ${fmtDate(d)} снова рабочая`);
+  showToast(`Выходной ${fmtDate(d)} удалён — день снова рабочий`);
 }
 async function removeWorkDate(d: string) {
   if (
     !(await uiConfirm(
-      `Убрать дату ${fmtDate(d)} из рабочих дней? Активные заказы на этот день будут перенесены на ближайший рабочий.`,
-      { title: "Убрать дату из рабочих", confirmLabel: "Убрать дату" },
+      `Сделать ${fmtDate(d)} выходным днём? Активные заказы на этот день будут перенесены на ближайший рабочий.`,
+      { title: "Сделать день выходным", confirmLabel: "Сделать выходным" },
     ))
   )
     return;
@@ -4208,13 +4208,13 @@ function fmtDateTime(ms: number) {
 
           <details class="set-card wide">
             <summary>
-              Нерабочие дни
-              <span class="h-sub">— праздники</span>
+              Выходные и праздники
+              <span class="h-sub">— нерабочие даты</span>
             </summary>
             <p class="hint" style="margin-top: 12px">
-              Воскресенья — выходные всегда. Праздничные даты переносят заказы
-              на ближайший рабочий день; убрать дату можно правым кликом по ней
-              в ленте дней.
+              Воскресенья — выходные всегда. Добавьте праздничный или выходной
+              день: заказы на эту дату перенесутся на ближайший рабочий день.
+              Удалить дату можно крестиком на плашке.
             </p>
             <div v-if="holidays.length" class="places-row places-list">
               <span v-for="d in holidays" :key="d" class="place-chip real">
@@ -4240,16 +4240,18 @@ function fmtDateTime(ms: number) {
               </span>
             </div>
             <div v-else class="places-empty">
-              Праздничных нерабочих дней нет
+              Праздничных и выходных дней пока нет
             </div>
             <div class="pump-add-row">
               <input
                 v-model="holidayInput"
                 type="date"
                 class="inp holiday-date-inp"
+                aria-label="Дата выходного или праздника"
+                title="Дата выходного или праздника"
               />
               <button type="button" class="btn primary" @click="addHoliday">
-                Убрать дату
+                Добавить выходной
               </button>
             </div>
           </details>
@@ -4340,7 +4342,7 @@ function fmtDateTime(ms: number) {
             :title="
               dragId
                 ? 'Перенести на ' + fmtDate(d)
-                : 'Правый клик — убрать дату из рабочих'
+                : 'Правый клик — сделать день выходным'
             "
             @click="
               activeDate = d;
