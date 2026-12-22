@@ -573,7 +573,20 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let client = Client::new(&data_dir).map_err(std::io::Error::other)?;
-            app.manage(Arc::new(Mutex::new(client)));
+            let shared: Shared = Arc::new(Mutex::new(client));
+            app.manage(shared.clone());
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                loop {
+                    {
+                        let mut c = shared.lock().await;
+                        if !c.cfg.token.is_empty() {
+                            c.sync_inner().await;
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

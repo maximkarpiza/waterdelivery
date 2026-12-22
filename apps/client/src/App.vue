@@ -93,7 +93,8 @@ watch(accentId, applyAccent);
 applyAccent();
 
 // ---------- auth ----------
-const serverUrl = ref("http://127.0.0.1:8080");
+const authMode = ref<"staff" | "admin">("staff");
+const serverUrl = ref("");
 const reqName = ref("");
 const waiting = ref<{ userId: string; pollToken: string } | null>(null);
 const authError = ref("");
@@ -462,6 +463,12 @@ const boardVisibleCount = computed(() => {
 // В канбане показываем только отмеченных курьеров (permissions.kanban !== false).
 const boardCouriers = computed<any[]>(() =>
   couriers.value.filter((c: AnyObj) => courierInKanban(c)),
+);
+// Без перетаскивания не показываем пустые колонки курьеров.
+const shownBoardCouriers = computed<any[]>(() =>
+  boardCouriers.value.filter(
+    (c: AnyObj) => !!dragId.value || colOrders(c.id).length > 0,
+  ),
 );
 function colPending(courierId: string) {
   return colOrders(courierId).filter((o: AnyObj) => o.status === "assigned")
@@ -1356,7 +1363,7 @@ function numOr(v: any, def: number): number {
 }
 function fillSettingsForm() {
   const s = snapshot.value?.settings || {};
-  settingsForm.serverUrl = appState.value.serverUrl || "http://127.0.0.1:8080";
+  settingsForm.serverUrl = appState.value.serverUrl || "";
   settingsForm.city = s.city || "";
   settingsForm.deposit = numOr(s.deposit, 600);
   settingsForm.pumpPrice = Number(s.pump_price) || 0;
@@ -1399,11 +1406,10 @@ async function saveSettings() {
 }
 async function applyServerUrl() {
   const url = String(settingsForm.serverUrl || "").trim();
-  if (!url) return;
   applyState(await Svc.SetServer(url));
   const res = await Svc.Sync();
   applyState(res);
-  showToast("Адрес сервера применён");
+  showToast("Подключение к базе обновлено");
 }
 function openSettingsFromRoute() {
   routeModal.value = false;
@@ -2626,7 +2632,7 @@ function fmtDateTime(ms: number) {
 </script>
 
 <template>
-  <!-- ===== Onboarding / access ===== -->
+  <!-- ===== Вход / доступ ===== -->
   <div v-if="!appState.hasToken || !me" class="auth-page">
     <button
       class="theme-toggle auth-toggle"
@@ -2662,129 +2668,9 @@ function fmtDateTime(ms: number) {
         <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z" />
       </svg>
     </button>
-    <div class="auth-shell">
-      <aside class="auth-brand">
-        <div class="brand">
-          <span class="drop">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.9"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path
-                d="M12 2.7c3.2 3.8 6.3 7 6.3 11.1a6.3 6.3 0 0 1-12.6 0C5.7 9.7 8.8 6.5 12 2.7Z"
-              />
-              <path d="M9.2 14.2c.3 1.6 1.5 2.7 3.1 2.9" />
-            </svg>
-          </span>
-          <div><b>Доставка воды</b><small>рабочее место</small></div>
-        </div>
-        <div class="auth-brand-note">
-          <h2>Заказы, маршруты и касса в одном месте</h2>
-          <p>
-            Приём звонков, распределение адресов по курьерам, автоматический
-            маршрут и вечерний итог по кассе.
-          </p>
-        </div>
-        <svg
-          class="auth-waves"
-          viewBox="0 0 340 150"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="M0 76C58 46 112 96 170 70s112-26 170 4v90H0V76Z"
-            fill="white"
-          />
-          <path
-            d="M0 104c60-26 114 20 174 0s106-14 166 6v50H0v-56Z"
-            fill="white"
-            opacity=".6"
-          />
-        </svg>
-      </aside>
-      <section class="auth-card">
-        <label class="lbl">Адрес сервера</label>
-        <div class="row">
-          <input
-            v-model="serverUrl"
-            class="inp"
-            placeholder="http://127.0.0.1:8080"
-          />
-          <button class="btn ghost" @click="saveServer">Применить</button>
-        </div>
-        <div class="auth-cols">
-          <div class="auth-block">
-            <h3>Вход для сотрудников</h3>
-            <p class="hint">
-              Введите имя, которое вам указал администратор. Если вас ещё нет в
-              списке, заявка уйдёт на подтверждение.
-            </p>
-            <template v-if="!waiting">
-              <label class="lbl">Ваше имя</label>
-              <input
-                v-model="reqName"
-                class="inp"
-                placeholder="Сергей Петрович"
-                @keyup.enter="requestAccess"
-              />
-              <button class="btn primary wide" @click="requestAccess">
-                Запросить доступ
-              </button>
-            </template>
-            <template v-else>
-              <div class="waiting">
-                Заявка отправлена. Ждём подтверждения администратора…
-              </div>
-              <button class="btn ghost wide" @click="pollAccess">
-                Проверить сейчас
-              </button>
-            </template>
-          </div>
-          <div class="auth-divider">или вход администратора</div>
-          <div class="auth-block">
-            <h3>Администратор</h3>
-            <p class="hint">
-              Логин и пароль выдаются при установке сервера (файл
-              admin-password.txt рядом с базой).
-            </p>
-            <div class="form-grid">
-              <div class="field">
-                <label>Логин</label>
-                <input
-                  v-model="adminLogin"
-                  class="inp"
-                  autocomplete="username"
-                />
-              </div>
-              <div class="field">
-                <label>Пароль</label>
-                <input
-                  v-model="adminPassword"
-                  class="inp"
-                  type="password"
-                  autocomplete="current-password"
-                  @keyup.enter="loginAdmin"
-                />
-              </div>
-            </div>
-            <button class="btn ghost wide" @click="loginAdmin">
-              Войти как администратор
-            </button>
-          </div>
-        </div>
-        <div v-if="authError" class="err">{{ authError }}</div>
-      </section>
-    </div>
-  </div>
 
-  <!-- ===== Main app ===== -->
-  <div v-else class="app">
-    <header class="topbar">
-      <div class="brand small">
+    <section class="auth-simple">
+      <div class="brand auth-simple-brand">
         <span class="drop">
           <svg
             viewBox="0 0 24 24"
@@ -2800,69 +2686,118 @@ function fmtDateTime(ms: number) {
             <path d="M9.2 14.2c.3 1.6 1.5 2.7 3.1 2.9" />
           </svg>
         </span>
-        <b>Доставка воды</b>
+        <div>
+          <b>Доставка воды</b>
+          <small>рабочее место</small>
+        </div>
       </div>
-      <div class="grow"></div>
-      <button v-if="isDispatcher" class="btn ghost" @click="openRouteModal()">
-        <svg
-          width="15"
-          height="15"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20V6.5Z" />
-          <path d="M9 4v13.5M15 6.5V20" />
-        </svg>
-        Авто-маршрут
-      </button>
-      <button
-        class="btn primary"
-        title="Новый заказ (F8)"
-        @click="openNewOrder"
-      >
-        <svg
-          width="15"
-          height="15"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-        >
-          <path d="M12 5v14M5 12h14" />
-        </svg>
-        Новый заказ
-        <span class="kbd-hint">F8</span>
-      </button>
-      <div class="syncbox" :title="'Очередь: ' + appState.pendingCount">
-        <span
-          class="dot"
-          :class="{
-            ok: !appState.lastError && appState.lastSyncAt,
-            warn: appState.pendingCount > 0 || appState.lastError,
-          }"
-        ></span>
-        <span v-if="appState.lastError" class="syncerr">{{
-          appState.lastError
-        }}</span>
-        <span v-else
-          >синхр. {{ fmtTime(appState.lastSyncAt)
-          }}<template v-if="appState.pendingCount">
-            · очередь {{ appState.pendingCount }}</template
-          ></span
-        >
+
+      <div class="auth-switch" role="tablist">
         <button
-          class="btn small ghost"
-          title="Синхронизировать"
-          @click="doSync"
+          role="tab"
+          :aria-selected="authMode === 'staff'"
+          :class="{ active: authMode === 'staff' }"
+          @click="
+            authMode = 'staff';
+            authError = '';
+          "
         >
+          Сотрудник
+        </button>
+        <button
+          role="tab"
+          :aria-selected="authMode === 'admin'"
+          :class="{ active: authMode === 'admin' }"
+          @click="
+            authMode = 'admin';
+            authError = '';
+          "
+        >
+          Администратор
+        </button>
+      </div>
+
+      <template v-if="authMode === 'staff'">
+        <p class="auth-lead">
+          Введите имя — администратор подтвердит доступ с этого устройства.
+        </p>
+        <template v-if="!waiting">
+          <label class="lbl" for="auth-name">Имя</label>
+          <input
+            id="auth-name"
+            v-model="reqName"
+            class="inp auth-input"
+            placeholder="Сергей Петрович"
+            @keyup.enter="requestAccess"
+          />
+          <button class="btn primary wide auth-submit" @click="requestAccess">
+            Запросить доступ
+          </button>
+        </template>
+        <template v-else>
+          <div class="waiting">
+            Заявка отправлена. Ждём подтверждения администратора…
+          </div>
+          <button class="btn ghost wide auth-submit" @click="pollAccess">
+            Проверить сейчас
+          </button>
+        </template>
+      </template>
+
+      <template v-else>
+        <p class="auth-lead">Логин и пароль администратора.</p>
+        <div class="field">
+          <label for="auth-login">Логин</label>
+          <input
+            id="auth-login"
+            v-model="adminLogin"
+            class="inp auth-input"
+            autocomplete="username"
+          />
+        </div>
+        <div class="field">
+          <label for="auth-pass">Пароль</label>
+          <input
+            id="auth-pass"
+            v-model="adminPassword"
+            class="inp auth-input"
+            type="password"
+            autocomplete="current-password"
+            @keyup.enter="loginAdmin"
+          />
+        </div>
+        <button class="btn primary wide auth-submit" @click="loginAdmin">
+          Войти
+        </button>
+      </template>
+
+      <div v-if="authError" class="err">{{ authError }}</div>
+
+      <details class="auth-conn">
+        <summary>Настройки подключения</summary>
+        <label class="lbl" for="auth-db">Строка подключения к базе</label>
+        <div class="row">
+          <input
+            id="auth-db"
+            v-model="serverUrl"
+            class="inp"
+            placeholder="оставьте пустым — встроенная БД"
+          />
+          <button class="btn ghost" @click="saveServer">Применить</button>
+        </div>
+        <p class="hint">
+          Обычно не требуется: адрес облачной базы уже настроен в приложении.
+        </p>
+      </details>
+    </section>
+  </div>
+
+  <!-- ===== Main app ===== -->
+  <div v-else class="app shell">
+    <aside class="sidebar">
+      <div class="side-brand">
+        <span class="drop">
           <svg
-            width="14"
-            height="14"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -2870,336 +2805,327 @@ function fmtDateTime(ms: number) {
             stroke-linecap="round"
             stroke-linejoin="round"
           >
+            <path
+              d="M12 2.7c3.2 3.8 6.3 7 6.3 11.1a6.3 6.3 0 0 1-12.6 0C5.7 9.7 8.8 6.5 12 2.7Z"
+            />
+            <path d="M9.2 14.2c.3 1.6 1.5 2.7 3.1 2.9" />
+          </svg>
+        </span>
+        <div class="side-brand-text">
+          <b>Доставка воды</b>
+          <small>рабочее место</small>
+        </div>
+      </div>
+
+      <nav class="side-nav" aria-label="Разделы">
+        <button
+          class="nav-item"
+          :class="{ active: tab === 'orders' }"
+          title="Заказы"
+          @click="tab = 'orders'"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="3.5" y="4" width="17" height="16" rx="3" />
+            <path d="M8 9h8M8 13h8M8 17h5" />
+          </svg>
+          <span>Заказы</span>
+        </button>
+        <button
+          class="nav-item"
+          :class="{ active: tab === 'addresses' }"
+          title="Адреса"
+          @click="tab = 'addresses'"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M12 21s7-6.1 7-12A7 7 0 0 0 5 9c0 5.9 7 12 7 12Z" />
+            <circle cx="12" cy="9" r="2.4" />
+          </svg>
+          <span>Адреса</span>
+          <span class="nav-count">{{ addresses.length }}</span>
+        </button>
+        <button
+          class="nav-item"
+          :class="{ active: tab === 'cash' }"
+          title="Касса и зарплата"
+          @click="tab = 'cash'"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="3" y="6" width="18" height="13" rx="3" />
+            <path d="M16 12h5v3h-5a1.5 1.5 0 0 1 0-3Z" />
+          </svg>
+          <span>Касса</span>
+        </button>
+        <button
+          class="nav-item"
+          :class="{ active: tab === 'reports' }"
+          title="Отчёты"
+          @click="tab = 'reports'"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M4 20V11M10 20V4M16 20v-7M21 20H3" />
+          </svg>
+          <span>Отчёты</span>
+        </button>
+        <button
+          v-if="isAdmin"
+          class="nav-item"
+          :class="{ active: tab === 'admin' }"
+          title="Заявки на доступ"
+          @click="
+            tab = 'admin';
+            loadRequests();
+          "
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="9" cy="8" r="3.4" />
+            <path
+              d="M2.8 19.5c.7-3.3 3.1-5.3 6.2-5.3s5.5 2 6.2 5.3M18.5 8v6M15.5 11h6"
+            />
+          </svg>
+          <span>Заявки</span>
+        </button>
+        <button
+          v-if="isDispatcher"
+          class="nav-item"
+          :class="{ active: tab === 'settings' }"
+          title="Настройки"
+          @click="
+            tab = 'settings';
+            fillSettingsForm();
+          "
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M4 7h9M18 7h2M4 17h2M11 17h9" />
+            <circle cx="15.5" cy="7" r="2.2" />
+            <circle cx="7.5" cy="17" r="2.2" />
+          </svg>
+          <span>Настройки</span>
+        </button>
+      </nav>
+
+      <div class="side-bottom">
+        <button
+          class="sync-pill"
+          :class="{
+            warn: appState.pendingCount > 0,
+            err: !!appState.lastError,
+          }"
+          :title="appState.lastError || 'Синхронизировать с базой'"
+          @click="doSync"
+        >
+          <span
+            class="dot"
+            :class="{
+              ok: !appState.lastError && appState.lastSyncAt,
+              warn: appState.pendingCount > 0 || appState.lastError,
+            }"
+          ></span>
+          <span class="sync-label">{{
+            appState.lastError
+              ? "Нет связи"
+              : appState.pendingCount
+                ? "Очередь " + appState.pendingCount
+                : "Сохранено"
+          }}</span>
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
             <path d="M20 11a8 8 0 1 0-2.3 5.7" />
             <path d="M20 5v6h-6" />
           </svg>
         </button>
-      </div>
-      <div class="me">
-        <span class="avatar">{{
-          (me.name || "?").slice(0, 1).toUpperCase()
-        }}</span>
-        <span
-          ><b>{{ me.name }}</b
-          ><small>{{
-            (me.roles || []).map((r: string) => roleLabels[r] || r).join(", ")
-          }}</small></span
-        >
-        <button class="btn small ghost" @click="logout">Выйти</button>
-      </div>
-    </header>
-
-    <nav class="tabs">
-      <button
-        class="tab"
-        :class="{ active: tab === 'orders' }"
-        @click="tab = 'orders'"
-      >
-        Заказы
-      </button>
-      <button
-        class="tab"
-        :class="{ active: tab === 'addresses' }"
-        @click="tab = 'addresses'"
-      >
-        Адреса <span class="cnt">{{ addresses.length }}</span>
-      </button>
-      <button
-        class="tab"
-        :class="{ active: tab === 'cash' }"
-        @click="tab = 'cash'"
-      >
-        Касса и зарплата
-      </button>
-      <button
-        class="tab"
-        :class="{ active: tab === 'reports' }"
-        @click="tab = 'reports'"
-      >
-        Отчёты
-      </button>
-      <button
-        v-if="isAdmin"
-        class="tab"
-        :class="{ active: tab === 'admin' }"
-        @click="
-          tab = 'admin';
-          loadRequests();
-        "
-      >
-        Заявки на доступ
-      </button>
-      <button
-        v-if="isDispatcher"
-        class="tab"
-        :class="{ active: tab === 'settings' }"
-        @click="
-          tab = 'settings';
-          fillSettingsForm();
-        "
-      >
-        Настройки
-      </button>
-    </nav>
-
-    <!-- ===== Orders / Kanban ===== -->
-    <main v-if="tab === 'orders'" class="board-wrap">
-      <div v-if="!isDispatcher" class="err">
-        Ваша роль не позволяет управлять заказами.
-      </div>
-      <div class="board-tools">
-        <input
-          v-model="boardSearch"
-          class="inp board-search"
-          placeholder="Поиск: адрес, телефон, район…"
-        />
-        <button
-          v-if="boardSearch"
-          class="btn small ghost"
-          @click="boardSearch = ''"
-        >
-          Сбросить
-        </button>
-        <span class="muted" style="font-size: 12px"
-          >Показано: {{ boardVisibleCount }}</span
-        >
-        <div v-if="dragId" class="drag-banner">
-          <template v-if="dragCount > 1">
-            Тянете <b>{{ dragCount }} заказов</b> — отпустите в столбик курьера
-            или на карточку, чтобы вставить группу перед ней
-          </template>
-          <template v-else>
-            Тянете <b>«{{ dragAddress }}»</b> — отпустите в столбик курьера,
-            чтобы назначить, или на карточку, чтобы встать перед ней в маршруте
-          </template>
-        </div>
-        <div v-else-if="selectedOrderIds.length" class="selection-bar">
-          <span class="sel-count">Выбрано: {{ selectedCount }}</span>
-          <span class="muted" style="font-size: 12px">Переместить:</span>
-          <button
-            v-for="c in couriers"
-            :key="c.id"
-            class="btn small ghost"
-            @click="moveOrdersTo(selectedOrderIds.slice(), c.id)"
-          >
-            → {{ c.name }}
-          </button>
-          <button
-            class="btn small ghost"
-            @click="moveOrdersTo(selectedOrderIds.slice(), 'pool')"
-          >
-            В «Адреса»
-          </button>
-          <button class="btn small ghost" @click="openMoveDayModal">
-            На день…
-          </button>
-          <button
-            class="btn small ghost"
-            :disabled="!selectedDeliveredCount"
-            @click="returnSelectedToWork"
-          >
-            ↩ В неотвезённые
-          </button>
-          <button
-            class="btn small ghost"
-            :disabled="!selectedCanDeliverCount"
-            @click="markSelectedDelivered"
-          >
-            ✓ Доставлено
-          </button>
-          <button class="btn small" @click="selectedOrderIds = []">
-            Снять выбор
+        <div class="side-user">
+          <span class="avatar">{{
+            (me.name || "?").slice(0, 1).toUpperCase()
+          }}</span>
+          <div class="side-user-text">
+            <b>{{ me.name }}</b>
+            <small>{{
+              (me.roles || []).map((r: string) => roleLabels[r] || r).join(", ")
+            }}</small>
+          </div>
+          <button class="icon-btn" title="Выйти" @click="logout">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M10 5H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4" />
+              <path d="M15 8l4 4-4 4M19 12H9" />
+            </svg>
           </button>
         </div>
       </div>
-      <div class="board" :class="{ 'is-dragging': !!dragId }">
-        <section
-          v-if="poolOrders.length || dragId"
-          class="col"
-          :class="{ over: overCol === 'pool' }"
-          @dragover.prevent="onColDragOver('pool')"
-          @dragleave.self="overCol = null"
-          @drop.prevent="onDropCol('pool')"
-        >
-          <div class="col-head">
-            <span class="col-title">Адреса</span
-            ><span class="col-count">{{ poolOrders.length }}</span>
-          </div>
-          <div class="cards">
-            <div
-              v-for="o in poolOrders"
-              :key="o.id"
-              class="card compact"
-              :class="[
-                orderCardClass(o),
-                { selected: selectedOrderIds.includes(o.id) },
-              ]"
-              :draggable="isMovable(o)"
-              @dragstart="onDragStart($event, o.id)"
-              @dragend="onDragEnd"
-              @click="onCardClick(o)"
-              @contextmenu.prevent="openCardMenu($event, o)"
-            >
-              <div class="card-top">
-                <input
-                  v-if="selectedOrderIds.length && isMovable(o)"
-                  type="checkbox"
-                  class="card-check"
-                  :checked="selectedOrderIds.includes(o.id)"
-                  title="Выбрать для группового перемещения"
-                  @click.stop
-                  @change="toggleSelect(o.id)"
-                />
-                <span class="addr">{{ o.addressText }}</span>
-                <span v-if="o.status === 'delivered'" class="delivered-inline">
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.4"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path d="m5 12.5 4.5 4.5L19 7.5" />
-                  </svg>
-                </span>
-                <span
-                  v-else
-                  class="st-dot"
-                  :class="'st-' + o.status"
-                  :title="statusLabels[o.status] || o.status"
-                ></span>
-              </div>
-              <div class="card-sub">
-                <template v-if="inlineBottlesId === o.id">
-                  <input
-                    v-model.number="inlineBottlesVal"
-                    type="number"
-                    min="0"
-                    class="bottles-inline-inp"
-                    @click.stop
-                    @mousedown.stop
-                    @dblclick.stop
-                    @keydown.enter.prevent="commitBottles(o)"
-                    @keydown.esc.prevent="cancelEditBottles"
-                    @blur="commitBottles(o)"
-                  />
-                  <span class="bottles-unit">бут.</span>
-                </template>
-                <button
-                  v-else-if="isSelectable(o)"
-                  type="button"
-                  class="bottles-inline-btn"
-                  title="Нажмите, чтобы изменить количество бутылей"
-                  @click.stop="startEditBottles(o)"
-                  @mousedown.stop
-                  @dblclick.stop
-                >
-                  <b>{{ o.bottles }} бут.</b>
-                </button>
-                <b v-else>{{ o.bottles }} бут.</b>
-                <span
-                  class="district-tag"
-                  :class="{ empty: !orderDistrict(o) }"
-                  :title="
-                    orderDistrict(o)
-                      ? 'Район: ' + orderDistrict(o)
-                      : 'Район не указан'
-                  "
-                  >{{ orderDistrict(o) || "без района" }}</span
-                >
-                <span v-if="o.pumpQty" class="hl" :title="pumpName(o.pumpId)"
-                  >помпа ×{{ o.pumpQty }}</span
-                >
-                <span>{{ o.priceTotal }} ₽</span>
-                <span>{{ paymentShort[o.payment] || o.payment }}</span>
-                <span v-if="o.isOrg" class="hl-org">орг.</span>
-                <span v-if="o.kind === 'exchange'" class="hl-org">замена</span>
-                <span v-if="o.deposit">залог {{ o.deposit }} ₽</span>
-              </div>
-              <div v-if="o.note" class="card-note">{{ o.note }}</div>
-            </div>
-            <div v-if="!poolOrders.length" class="empty-col">
-              Нет нераспределённых заказов
-            </div>
-            <div
-              v-if="dragId && overCol === 'pool' && !overCardId"
-              class="card-skeleton end"
-            >
-              <span class="sk-text"
-                >Отпустите сюда —
-                {{
-                  dragCount > 1
-                    ? dragCount + " заказов в «Адреса»"
-                    : "«Адреса» (снять с курьера)"
-                }}</span
-              >
-            </div>
-          </div>
-        </section>
+    </aside>
 
-        <section
-          v-for="c in boardCouriers"
-          :key="c.id"
-          class="col"
-          :class="{ over: overCol === c.id }"
-          @dragover.prevent="onColDragOver(c.id)"
-          @dragleave.self="overCol = null"
-          @drop.prevent="onDropCol(c.id)"
-        >
-          <div class="col-head">
-            <span class="avatar">{{ c.name.slice(0, 1) }}</span>
-            <span class="col-title">{{ c.name }}</span>
-            <span class="col-count">{{ colOrders(c.id).length }}</span>
+    <div class="workspace">
+      <!-- ===== Orders / Kanban ===== -->
+      <main v-if="tab === 'orders'" class="board-wrap">
+        <div class="orders-head">
+          <div>
+            <h1>Заказы</h1>
+            <p class="orders-sub">
+              {{ fmtDate(activeDate) }} · {{ boardVisibleCount }} на день
+            </p>
+          </div>
+          <div class="orders-actions">
             <button
-              class="btn small send-btn"
-              :class="{ ready: colPending(c.id) > 0 }"
-              :disabled="colPending(c.id) === 0"
-              @click="sendColumn(c.id)"
+              v-if="isDispatcher"
+              class="btn ghost"
+              @click="openRouteModal()"
             >
-              {{
-                colPending(c.id)
-                  ? "Отправить (" + colPending(c.id) + ")"
-                  : "Отправлено"
-              }}
+              Маршрут
+            </button>
+            <button
+              class="btn primary"
+              title="Новый заказ (F8)"
+              @click="openNewOrder"
+            >
+              + Новый заказ
             </button>
           </div>
-          <div
-            class="cards"
-            @dragover.prevent.stop="onCardsDragOver($event, c.id)"
-            @drop.prevent.stop="onDropCol(c.id)"
+        </div>
+        <div v-if="!isDispatcher" class="err">
+          Ваша роль не позволяет управлять заказами.
+        </div>
+        <div class="board-tools">
+          <input
+            v-model="boardSearch"
+            class="inp board-search"
+            placeholder="Поиск: адрес, телефон, район…"
+          />
+          <button
+            v-if="boardSearch"
+            class="btn small ghost"
+            @click="boardSearch = ''"
           >
-            <template v-for="(o, oi) in colOrders(c.id)" :key="o.id">
+            Сбросить
+          </button>
+          <div v-if="dragId" class="drag-banner">
+            <template v-if="dragCount > 1">
+              Тянете <b>{{ dragCount }} заказов</b> — отпустите в столбик
+              курьера или на карточку, чтобы вставить группу перед ней
+            </template>
+            <template v-else>
+              Тянете <b>«{{ dragAddress }}»</b> — отпустите в столбик курьера,
+              чтобы назначить, или на карточку, чтобы встать перед ней в
+              маршруте
+            </template>
+          </div>
+          <div v-else-if="selectedOrderIds.length" class="selection-bar">
+            <span class="sel-count">Выбрано: {{ selectedCount }}</span>
+            <span class="muted" style="font-size: 12px">Переместить:</span>
+            <button
+              v-for="c in couriers"
+              :key="c.id"
+              class="btn small ghost"
+              @click="moveOrdersTo(selectedOrderIds.slice(), c.id)"
+            >
+              → {{ c.name }}
+            </button>
+            <button
+              class="btn small ghost"
+              @click="moveOrdersTo(selectedOrderIds.slice(), 'pool')"
+            >
+              В «Адреса»
+            </button>
+            <button class="btn small ghost" @click="openMoveDayModal">
+              На день…
+            </button>
+            <button
+              class="btn small ghost"
+              :disabled="!selectedDeliveredCount"
+              @click="returnSelectedToWork"
+            >
+              ↩ В неотвезённые
+            </button>
+            <button
+              class="btn small ghost"
+              :disabled="!selectedCanDeliverCount"
+              @click="markSelectedDelivered"
+            >
+              ✓ Доставлено
+            </button>
+            <button class="btn small" @click="selectedOrderIds = []">
+              Снять выбор
+            </button>
+          </div>
+        </div>
+        <div class="board" :class="{ 'is-dragging': !!dragId }">
+          <section
+            v-if="poolOrders.length || dragId"
+            class="col"
+            :class="{ over: overCol === 'pool' }"
+            @dragover.prevent="onColDragOver('pool')"
+            @dragleave.self="overCol = null"
+            @drop.prevent="onDropCol('pool')"
+          >
+            <div class="col-head">
+              <span class="col-title">Новые заказы</span
+              ><span class="col-count">{{ poolOrders.length }}</span>
+            </div>
+            <div class="cards">
               <div
-                v-if="dragId && overCardId === o.id && !dragIds.includes(o.id)"
-                class="card-skeleton"
-              >
-                <span class="sk-seq">{{
-                  dragCount > 1 ? dragCount : oi + 1
-                }}</span>
-                <span class="sk-text">{{
-                  dragCount > 1
-                    ? dragCount + " заказов — вставить сюда"
-                    : "сюда — " + dragAddress
-                }}</span>
-              </div>
-              <div
+                v-for="o in poolOrders"
+                :key="o.id"
                 class="card compact"
                 :class="[
                   orderCardClass(o),
-                  {
-                    dragging: dragId === o.id,
-                    selected: selectedOrderIds.includes(o.id),
-                    'group-drag': dragCount > 1 && dragIds.includes(o.id),
-                  },
+                  { selected: selectedOrderIds.includes(o.id) },
                 ]"
-                :data-card-id="o.id"
                 :draggable="isMovable(o)"
                 @dragstart="onDragStart($event, o.id)"
                 @dragend="onDragEnd"
-                @drop.prevent.stop="onDropOnCard(o)"
                 @click="onCardClick(o)"
                 @contextmenu.prevent="openCardMenu($event, o)"
               >
@@ -3213,9 +3139,6 @@ function fmtDateTime(ms: number) {
                     @click.stop
                     @change="toggleSelect(o.id)"
                   />
-                  <span class="seq" :title="'Порядок объезда: ' + (oi + 1)">{{
-                    oi + 1
-                  }}</span>
                   <span class="addr">{{ o.addressText }}</span>
                   <span
                     v-if="o.status === 'delivered'"
@@ -3269,668 +3192,1538 @@ function fmtDateTime(ms: number) {
                     <b>{{ o.bottles }} бут.</b>
                   </button>
                   <b v-else>{{ o.bottles }} бут.</b>
+                  <span class="card-price">{{ o.priceTotal }} ₽</span>
                   <span
+                    v-if="orderDistrict(o)"
                     class="district-tag"
-                    :class="{ empty: !orderDistrict(o) }"
-                    :title="
-                      orderDistrict(o)
-                        ? 'Район: ' + orderDistrict(o)
-                        : 'Район не указан'
-                    "
-                    >{{ orderDistrict(o) || "без района" }}</span
+                    :title="'Район: ' + orderDistrict(o)"
+                    >{{ orderDistrict(o) }}</span
                   >
-                  <span v-if="o.pumpQty" class="hl" :title="pumpName(o.pumpId)"
-                    >помпа ×{{ o.pumpQty }}</span
+                  <span v-if="o.kind === 'exchange'" class="card-tag"
+                    >обмен</span
                   >
-                  <span>{{ o.priceTotal }} ₽</span>
-                  <span>{{ paymentShort[o.payment] || o.payment }}</span>
-                  <span v-if="o.isOrg" class="hl-org">орг.</span>
-                  <span v-if="o.kind === 'exchange'" class="hl-org"
-                    >замена</span
+                  <span
+                    v-else-if="o.pumpQty"
+                    class="card-tag"
+                    :title="pumpName(o.pumpId)"
+                    >+ помпа {{ o.pumpQty }}</span
                   >
-                  <span v-if="o.deposit">залог {{ o.deposit }} ₽</span>
                 </div>
                 <div v-if="o.note" class="card-note">{{ o.note }}</div>
               </div>
-            </template>
-            <div v-if="!colOrders(c.id).length" class="empty-col">
-              Перетащите сюда заказы
+              <div v-if="!poolOrders.length" class="empty-col">
+                Нет нераспределённых заказов
+              </div>
+              <div
+                v-if="dragId && overCol === 'pool' && !overCardId"
+                class="card-skeleton end"
+              >
+                <span class="sk-text"
+                  >Отпустите сюда —
+                  {{
+                    dragCount > 1
+                      ? dragCount + " заказов в «Адреса»"
+                      : "«Адреса» (снять с курьера)"
+                  }}</span
+                >
+              </div>
+            </div>
+          </section>
+
+          <section
+            v-for="c in shownBoardCouriers"
+            :key="c.id"
+            class="col"
+            :class="{ over: overCol === c.id }"
+            @dragover.prevent="onColDragOver(c.id)"
+            @dragleave.self="overCol = null"
+            @drop.prevent="onDropCol(c.id)"
+          >
+            <div class="col-head">
+              <span class="avatar">{{ c.name.slice(0, 1) }}</span>
+              <span class="col-title">{{ c.name }}</span>
+              <span class="col-count">{{ colOrders(c.id).length }}</span>
+              <button
+                class="btn small send-btn"
+                :class="{ ready: colPending(c.id) > 0 }"
+                :disabled="colPending(c.id) === 0"
+                @click="sendColumn(c.id)"
+              >
+                {{
+                  colPending(c.id)
+                    ? "Отправить (" + colPending(c.id) + ")"
+                    : "Отправлено"
+                }}
+              </button>
             </div>
             <div
-              v-if="dragId && overCol === c.id && !overCardId"
-              class="card-skeleton end"
+              class="cards"
+              @dragover.prevent.stop="onCardsDragOver($event, c.id)"
+              @drop.prevent.stop="onDropCol(c.id)"
             >
-              <span class="sk-seq">{{
-                dragCount > 1 ? dragCount : colOrders(c.id).length + 1
-              }}</span>
-              <span class="sk-text"
-                >Отпустите сюда —
-                {{
-                  dragCount > 1
-                    ? dragCount + " заказов, в конец маршрута"
-                    : c.name + ", в конец маршрута"
-                }}</span
+              <template v-for="(o, oi) in colOrders(c.id)" :key="o.id">
+                <div
+                  v-if="
+                    dragId && overCardId === o.id && !dragIds.includes(o.id)
+                  "
+                  class="card-skeleton"
+                >
+                  <span class="sk-seq">{{
+                    dragCount > 1 ? dragCount : oi + 1
+                  }}</span>
+                  <span class="sk-text">{{
+                    dragCount > 1
+                      ? dragCount + " заказов — вставить сюда"
+                      : "сюда — " + dragAddress
+                  }}</span>
+                </div>
+                <div
+                  class="card compact"
+                  :class="[
+                    orderCardClass(o),
+                    {
+                      dragging: dragId === o.id,
+                      selected: selectedOrderIds.includes(o.id),
+                      'group-drag': dragCount > 1 && dragIds.includes(o.id),
+                    },
+                  ]"
+                  :data-card-id="o.id"
+                  :draggable="isMovable(o)"
+                  @dragstart="onDragStart($event, o.id)"
+                  @dragend="onDragEnd"
+                  @drop.prevent.stop="onDropOnCard(o)"
+                  @click="onCardClick(o)"
+                  @contextmenu.prevent="openCardMenu($event, o)"
+                >
+                  <div class="card-top">
+                    <input
+                      v-if="selectedOrderIds.length && isMovable(o)"
+                      type="checkbox"
+                      class="card-check"
+                      :checked="selectedOrderIds.includes(o.id)"
+                      title="Выбрать для группового перемещения"
+                      @click.stop
+                      @change="toggleSelect(o.id)"
+                    />
+                    <span class="seq" :title="'Порядок объезда: ' + (oi + 1)">{{
+                      oi + 1
+                    }}</span>
+                    <span class="addr">{{ o.addressText }}</span>
+                    <span
+                      v-if="o.status === 'delivered'"
+                      class="delivered-inline"
+                    >
+                      <svg
+                        width="13"
+                        height="13"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.4"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      >
+                        <path d="m5 12.5 4.5 4.5L19 7.5" />
+                      </svg>
+                    </span>
+                    <span
+                      v-else
+                      class="st-dot"
+                      :class="'st-' + o.status"
+                      :title="statusLabels[o.status] || o.status"
+                    ></span>
+                  </div>
+                  <div class="card-sub">
+                    <template v-if="inlineBottlesId === o.id">
+                      <input
+                        v-model.number="inlineBottlesVal"
+                        type="number"
+                        min="0"
+                        class="bottles-inline-inp"
+                        @click.stop
+                        @mousedown.stop
+                        @dblclick.stop
+                        @keydown.enter.prevent="commitBottles(o)"
+                        @keydown.esc.prevent="cancelEditBottles"
+                        @blur="commitBottles(o)"
+                      />
+                      <span class="bottles-unit">бут.</span>
+                    </template>
+                    <button
+                      v-else-if="isSelectable(o)"
+                      type="button"
+                      class="bottles-inline-btn"
+                      title="Нажмите, чтобы изменить количество бутылей"
+                      @click.stop="startEditBottles(o)"
+                      @mousedown.stop
+                      @dblclick.stop
+                    >
+                      <b>{{ o.bottles }} бут.</b>
+                    </button>
+                    <b v-else>{{ o.bottles }} бут.</b>
+                    <span class="card-price">{{ o.priceTotal }} ₽</span>
+                    <span
+                      v-if="orderDistrict(o)"
+                      class="district-tag"
+                      :title="'Район: ' + orderDistrict(o)"
+                      >{{ orderDistrict(o) }}</span
+                    >
+                    <span v-if="o.kind === 'exchange'" class="card-tag"
+                      >обмен</span
+                    >
+                    <span
+                      v-else-if="o.pumpQty"
+                      class="card-tag"
+                      :title="pumpName(o.pumpId)"
+                      >+ помпа {{ o.pumpQty }}</span
+                    >
+                  </div>
+                  <div v-if="o.note" class="card-note">{{ o.note }}</div>
+                </div>
+              </template>
+              <div v-if="!colOrders(c.id).length" class="empty-col">
+                Перетащите сюда заказы
+              </div>
+              <div
+                v-if="dragId && overCol === c.id && !overCardId"
+                class="card-skeleton end"
+              >
+                <span class="sk-seq">{{
+                  dragCount > 1 ? dragCount : colOrders(c.id).length + 1
+                }}</span>
+                <span class="sk-text"
+                  >Отпустите сюда —
+                  {{
+                    dragCount > 1
+                      ? dragCount + " заказов, в конец маршрута"
+                      : c.name + ", в конец маршрута"
+                  }}</span
+                >
+              </div>
+            </div>
+          </section>
+          <div
+            v-if="!shownBoardCouriers.length && !poolOrders.length"
+            class="empty-board"
+          >
+            На этот день заказов нет. Нажмите «Новый заказ», чтобы добавить.
+          </div>
+        </div>
+      </main>
+
+      <!-- ===== Addresses ===== -->
+      <main v-if="tab === 'addresses'" class="page">
+        <div class="page-head">
+          <input
+            v-model="addrSearch"
+            class="inp wide"
+            placeholder="Поиск по адресу, телефону, синониму, району…"
+          />
+          <button
+            class="btn primary"
+            :disabled="selectedAddrIds.length < 2"
+            @click="openMergeModal"
+          >
+            Объединить выбранные ({{ selectedAddrIds.length }})
+          </button>
+          <button
+            v-if="selectedAddrIds.length"
+            class="btn ghost"
+            @click="selectedAddrIds = []"
+          >
+            Снять выбор
+          </button>
+          <button class="btn ghost" @click="openAddress(null)">+ Адрес</button>
+        </div>
+        <table class="grid">
+          <thead>
+            <tr>
+              <th style="width: 34px"></th>
+              <th>Адрес</th>
+              <th>Район</th>
+              <th>Цена</th>
+              <th>Телефоны</th>
+              <th>Синонимы</th>
+              <th>Метки</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="a in filteredAddresses"
+              :key="a.id"
+              :class="{ picked: selectedAddrIds.includes(a.id) }"
+              @click="openAddress(a)"
+            >
+              <td @click.stop>
+                <input
+                  type="checkbox"
+                  :checked="selectedAddrIds.includes(a.id)"
+                  @change="toggleAddrSelect(a.id)"
+                />
+              </td>
+              <td>
+                <b>{{ a.canonical }}</b>
+              </td>
+              <td>{{ districtName(a.districtId) || "—" }}</td>
+              <td>{{ addressPriceText(a) }}</td>
+              <td>{{ (a.phones || []).join(", ") || "—" }}</td>
+              <td class="muted">
+                {{ (a.aliases || []).slice(0, 3).join("; ") }}
+              </td>
+              <td>
+                <span v-if="a.isOrg" class="tag org">Организация</span>
+                <span v-if="a.isPermanent" class="tag">Постоянный</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-if="!filteredAddresses.length" class="empty-col">
+          Ничего не найдено
+        </div>
+      </main>
+
+      <!-- ===== Cash ===== -->
+      <main v-if="tab === 'cash'" class="page">
+        <div class="page-head">
+          <label class="lbl inline">Курьер</label>
+          <select v-model="cashCourierId" class="inp">
+            <option v-for="c in couriers" :key="c.id" :value="c.id">
+              {{ c.name }}
+            </option>
+          </select>
+          <label class="lbl inline">Дата</label>
+          <input
+            v-model="cashDate"
+            type="date"
+            class="inp"
+            @change="normalizeCashDate"
+          />
+          <div class="cash-rate-edit">
+            <label class="lbl inline">Ставка курьера</label>
+            <input
+              v-model.number="cashRate"
+              type="number"
+              min="0"
+              step="1"
+              class="inp cash-rate-inp"
+              :disabled="!isDispatcher"
+            />
+            <span class="muted" style="font-size: 12px">₽/бут</span>
+            <button
+              class="btn small primary"
+              :disabled="
+                !isDispatcher ||
+                !cashCourier ||
+                Number(cashRate) === cashCalc.rate
+              "
+              @click="saveCourierRate"
+            >
+              Сохранить
+            </button>
+          </div>
+        </div>
+        <div v-if="cashCourier" class="cash-cards">
+          <div class="stat">
+            <small>Доставлено бутылей</small><b>{{ cashCalc.bottles }}</b>
+          </div>
+          <div class="stat main">
+            <small>Касса (наличные)</small><b>{{ cashCalc.cash }} ₽</b>
+          </div>
+          <div class="stat">
+            <small>Наличные за воду</small><b>{{ cashCalc.revenue }} ₽</b>
+          </div>
+          <div class="stat">
+            <small>Залог наличными</small><b>{{ cashCalc.depositCash }} ₽</b>
+          </div>
+          <div class="stat">
+            <small>Безнал</small><b>{{ cashCalc.cashless }} ₽</b>
+          </div>
+          <div class="stat">
+            <small>Терминал</small><b>{{ cashCalc.terminal }} ₽</b>
+          </div>
+          <div class="stat">
+            <small>Траты</small><b>{{ negMoney(cashCalc.expenseSum) }}</b>
+          </div>
+          <div class="stat">
+            <small>Ставка</small><b>{{ cashCalc.rate }} ₽/бут</b>
+          </div>
+          <div class="stat">
+            <small>Вычеты</small><b>{{ negMoney(cashCalc.deductionSum) }}</b>
+          </div>
+          <div class="stat main">
+            <small>Зарплата</small><b>{{ cashCalc.salary }} ₽</b>
+          </div>
+          <div
+            class="stat main handover"
+            title="Касса (наличные) минус зарплата курьера. Если отрицательно — фирма должна курьеру"
+          >
+            <small>К сдаче (касса − зарплата)</small
+            ><b>{{ cashCalc.handover }} ₽</b>
+          </div>
+        </div>
+        <div v-if="cashCourier" class="cash-cols">
+          <div class="panel">
+            <h3>Доставленные заказы ({{ cashOrders.length }})</h3>
+            <div v-for="o in cashOrders" :key="o.id" class="cash-row">
+              <span
+                ><b>{{ o.addressText }}</b> · {{ o.bottles }} бут.<template
+                  v-if="o.pumpQty"
+                >
+                  · помпа ×{{ o.pumpQty }}</template
+                >
+                · {{ paymentLabels[o.payment] }}</span
+              >
+              <span
+                >{{ o.priceTotal }} ₽<template v-if="o.deposit">
+                  + залог {{ o.deposit }} ₽</template
+                ></span
               >
             </div>
+            <div v-if="!cashOrders.length" class="empty-col">
+              За этот день доставленных заказов нет
+            </div>
           </div>
-        </section>
-        <div
-          v-if="!boardCouriers.length && !poolOrders.length"
-          class="empty-board"
-        >
-          На этот день заказов нет. Нажмите «Новый заказ», чтобы добавить.
-        </div>
-      </div>
-    </main>
-
-    <!-- ===== Addresses ===== -->
-    <main v-if="tab === 'addresses'" class="page">
-      <div class="page-head">
-        <input
-          v-model="addrSearch"
-          class="inp wide"
-          placeholder="Поиск по адресу, телефону, синониму, району…"
-        />
-        <button
-          class="btn primary"
-          :disabled="selectedAddrIds.length < 2"
-          @click="openMergeModal"
-        >
-          Объединить выбранные ({{ selectedAddrIds.length }})
-        </button>
-        <button
-          v-if="selectedAddrIds.length"
-          class="btn ghost"
-          @click="selectedAddrIds = []"
-        >
-          Снять выбор
-        </button>
-        <button class="btn ghost" @click="openAddress(null)">+ Адрес</button>
-      </div>
-      <table class="grid">
-        <thead>
-          <tr>
-            <th style="width: 34px"></th>
-            <th>Адрес</th>
-            <th>Район</th>
-            <th>Цена</th>
-            <th>Телефоны</th>
-            <th>Синонимы</th>
-            <th>Метки</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="a in filteredAddresses"
-            :key="a.id"
-            :class="{ picked: selectedAddrIds.includes(a.id) }"
-            @click="openAddress(a)"
-          >
-            <td @click.stop>
+          <div class="panel">
+            <h3>Траты курьера</h3>
+            <div v-for="e in cashCalc.expenses" :key="e.id" class="cash-row">
+              <span>{{ e.purpose }}</span
+              ><span>−{{ e.amount }} ₽</span>
+            </div>
+            <div class="row">
               <input
-                type="checkbox"
-                :checked="selectedAddrIds.includes(a.id)"
-                @change="toggleAddrSelect(a.id)"
+                v-model="expenseAmount"
+                type="number"
+                class="inp small"
+                placeholder="Сумма"
               />
-            </td>
-            <td>
-              <b>{{ a.canonical }}</b>
-            </td>
-            <td>{{ districtName(a.districtId) || "—" }}</td>
-            <td>{{ addressPriceText(a) }}</td>
-            <td>{{ (a.phones || []).join(", ") || "—" }}</td>
-            <td class="muted">
-              {{ (a.aliases || []).slice(0, 3).join("; ") }}
-            </td>
-            <td>
-              <span v-if="a.isOrg" class="tag org">Организация</span>
-              <span v-if="a.isPermanent" class="tag">Постоянный</span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <div v-if="!filteredAddresses.length" class="empty-col">
-        Ничего не найдено
-      </div>
-    </main>
+              <input
+                v-model="expensePurpose"
+                class="inp"
+                placeholder="Например, заправка"
+              />
+              <button class="btn primary" @click="addExpense">Добавить</button>
+            </div>
+            <h3 style="margin-top: 18px">Вычеты из зарплаты</h3>
+            <div v-for="d in cashCalc.deductions" :key="d.id" class="cash-row">
+              <span>{{ d.comment || "вычет" }}</span
+              ><span>−{{ d.amount }} ₽</span>
+            </div>
+            <div class="row">
+              <input
+                v-model="deductionAmount"
+                type="number"
+                class="inp small"
+                placeholder="Сумма"
+              />
+              <input
+                v-model="deductionComment"
+                class="inp"
+                placeholder="Комментарий"
+              />
+              <button
+                class="btn primary"
+                :disabled="!isDispatcher"
+                @click="addDeduction"
+              >
+                Добавить
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
 
-    <!-- ===== Cash ===== -->
-    <main v-if="tab === 'cash'" class="page">
-      <div class="page-head">
-        <label class="lbl inline">Курьер</label>
-        <select v-model="cashCourierId" class="inp">
-          <option v-for="c in couriers" :key="c.id" :value="c.id">
-            {{ c.name }}
-          </option>
-        </select>
-        <label class="lbl inline">Дата</label>
-        <input
-          v-model="cashDate"
-          type="date"
-          class="inp"
-          @change="normalizeCashDate"
-        />
-        <div class="cash-rate-edit">
-          <label class="lbl inline">Ставка курьера</label>
-          <input
-            v-model.number="cashRate"
-            type="number"
-            min="0"
-            step="1"
-            class="inp cash-rate-inp"
-            :disabled="!isDispatcher"
-          />
-          <span class="muted" style="font-size: 12px">₽/бут</span>
-          <button
-            class="btn small primary"
-            :disabled="
-              !isDispatcher ||
-              !cashCourier ||
-              Number(cashRate) === cashCalc.rate
-            "
-            @click="saveCourierRate"
-          >
-            Сохранить
-          </button>
-        </div>
-      </div>
-      <div v-if="cashCourier" class="cash-cards">
-        <div class="stat">
-          <small>Доставлено бутылей</small><b>{{ cashCalc.bottles }}</b>
-        </div>
-        <div class="stat main">
-          <small>Касса (наличные)</small><b>{{ cashCalc.cash }} ₽</b>
-        </div>
-        <div class="stat">
-          <small>Наличные за воду</small><b>{{ cashCalc.revenue }} ₽</b>
-        </div>
-        <div class="stat">
-          <small>Залог наличными</small><b>{{ cashCalc.depositCash }} ₽</b>
-        </div>
-        <div class="stat">
-          <small>Безнал</small><b>{{ cashCalc.cashless }} ₽</b>
-        </div>
-        <div class="stat">
-          <small>Терминал</small><b>{{ cashCalc.terminal }} ₽</b>
-        </div>
-        <div class="stat">
-          <small>Траты</small><b>{{ negMoney(cashCalc.expenseSum) }}</b>
-        </div>
-        <div class="stat">
-          <small>Ставка</small><b>{{ cashCalc.rate }} ₽/бут</b>
-        </div>
-        <div class="stat">
-          <small>Вычеты</small><b>{{ negMoney(cashCalc.deductionSum) }}</b>
-        </div>
-        <div class="stat main">
-          <small>Зарплата</small><b>{{ cashCalc.salary }} ₽</b>
-        </div>
-        <div
-          class="stat main handover"
-          title="Касса (наличные) минус зарплата курьера. Если отрицательно — фирма должна курьеру"
-        >
-          <small>К сдаче (касса − зарплата)</small
-          ><b>{{ cashCalc.handover }} ₽</b>
-        </div>
-      </div>
-      <div v-if="cashCourier" class="cash-cols">
-        <div class="panel">
-          <h3>Доставленные заказы ({{ cashOrders.length }})</h3>
-          <div v-for="o in cashOrders" :key="o.id" class="cash-row">
-            <span
-              ><b>{{ o.addressText }}</b> · {{ o.bottles }} бут.<template
-                v-if="o.pumpQty"
-              >
-                · помпа ×{{ o.pumpQty }}</template
-              >
-              · {{ paymentLabels[o.payment] }}</span
-            >
-            <span
-              >{{ o.priceTotal }} ₽<template v-if="o.deposit">
-                + залог {{ o.deposit }} ₽</template
-              ></span
-            >
-          </div>
-          <div v-if="!cashOrders.length" class="empty-col">
-            За этот день доставленных заказов нет
-          </div>
-        </div>
-        <div class="panel">
-          <h3>Траты курьера</h3>
-          <div v-for="e in cashCalc.expenses" :key="e.id" class="cash-row">
-            <span>{{ e.purpose }}</span
-            ><span>−{{ e.amount }} ₽</span>
-          </div>
-          <div class="row">
-            <input
-              v-model="expenseAmount"
-              type="number"
-              class="inp small"
-              placeholder="Сумма"
-            />
-            <input
-              v-model="expensePurpose"
-              class="inp"
-              placeholder="Например, заправка"
-            />
-            <button class="btn primary" @click="addExpense">Добавить</button>
-          </div>
-          <h3 style="margin-top: 18px">Вычеты из зарплаты</h3>
-          <div v-for="d in cashCalc.deductions" :key="d.id" class="cash-row">
-            <span>{{ d.comment || "вычет" }}</span
-            ><span>−{{ d.amount }} ₽</span>
-          </div>
-          <div class="row">
-            <input
-              v-model="deductionAmount"
-              type="number"
-              class="inp small"
-              placeholder="Сумма"
-            />
-            <input
-              v-model="deductionComment"
-              class="inp"
-              placeholder="Комментарий"
-            />
+      <!-- ===== Reports ===== -->
+      <main v-if="tab === 'reports'" class="page">
+        <div class="page-head">
+          <div class="seg">
             <button
-              class="btn primary"
-              :disabled="!isDispatcher"
-              @click="addDeduction"
+              class="seg-btn"
+              :class="{ on: reportPeriod === 'day' }"
+              @click="reportPeriod = 'day'"
             >
-              Добавить
+              День
+            </button>
+            <button
+              class="seg-btn"
+              :class="{ on: reportPeriod === 'week' }"
+              @click="reportPeriod = 'week'"
+            >
+              Неделя
+            </button>
+            <button
+              class="seg-btn"
+              :class="{ on: reportPeriod === 'month' }"
+              @click="reportPeriod = 'month'"
+            >
+              Месяц
             </button>
           </div>
+          <input
+            v-model="reportDate"
+            type="date"
+            class="inp"
+            @change="normalizeReportDate"
+          />
+          <span class="muted" style="font-size: 12px"
+            >{{ fmtDateRu(report.from) }} — {{ fmtDateRu(report.to) }}</span
+          >
         </div>
-      </div>
-    </main>
+        <div class="cash-cards">
+          <div class="stat">
+            <small>Доставлено заказов</small><b>{{ report.orders }}</b>
+          </div>
+          <div class="stat">
+            <small>Бутылей</small><b>{{ report.bottles }}</b>
+          </div>
+          <div class="stat main">
+            <small>Выручка</small><b>{{ report.revenue }} ₽</b>
+          </div>
+          <div class="stat">
+            <small>Наличные</small><b>{{ report.cash }} ₽</b>
+          </div>
+          <div class="stat">
+            <small>Безнал</small><b>{{ report.cashless }} ₽</b>
+          </div>
+          <div class="stat">
+            <small>Терминал</small><b>{{ report.terminal }} ₽</b>
+          </div>
+          <div class="stat">
+            <small>Залоги</small><b>{{ report.deposits }} ₽</b>
+          </div>
+          <div class="stat">
+            <small>Траты</small><b>{{ negMoney(report.expenseSum) }}</b>
+          </div>
+          <div class="stat">
+            <small>Зарплаты</small><b>{{ negMoney(report.salary) }}</b>
+          </div>
+          <div class="stat main">
+            <small>Прибыль</small><b>{{ report.profit }} ₽</b>
+          </div>
+        </div>
+        <div class="cash-cols">
+          <div class="panel">
+            <h3>По курьерам</h3>
+            <table class="grid">
+              <thead>
+                <tr>
+                  <th>Курьер</th>
+                  <th>Заказов</th>
+                  <th>Бутылей</th>
+                  <th>Выручка</th>
+                  <th>Зарплата</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in report.courierRows" :key="r.id">
+                  <td>
+                    <b>{{ r.name }}</b>
+                  </td>
+                  <td>{{ r.orders }}</td>
+                  <td>{{ r.bottles }}</td>
+                  <td>{{ r.revenue }} ₽</td>
+                  <td>{{ r.salary }} ₽</td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-if="!report.courierRows.length" class="empty-col">
+              За период доставленных заказов нет
+            </div>
+          </div>
+          <div class="panel">
+            <h3>По районам</h3>
+            <table class="grid">
+              <thead>
+                <tr>
+                  <th>Район</th>
+                  <th>Заказов</th>
+                  <th>Бутылей</th>
+                  <th>Выручка</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in report.districtRows" :key="r.name">
+                  <td>
+                    <b>{{ r.name }}</b>
+                  </td>
+                  <td>{{ r.orders }}</td>
+                  <td>{{ r.bottles }}</td>
+                  <td>{{ r.revenue }} ₽</td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-if="!report.districtRows.length" class="empty-col">
+              Нет данных
+            </div>
+          </div>
+        </div>
+      </main>
 
-    <!-- ===== Reports ===== -->
-    <main v-if="tab === 'reports'" class="page">
-      <div class="page-head">
-        <div class="seg">
-          <button
-            class="seg-btn"
-            :class="{ on: reportPeriod === 'day' }"
-            @click="reportPeriod = 'day'"
-          >
-            День
-          </button>
-          <button
-            class="seg-btn"
-            :class="{ on: reportPeriod === 'week' }"
-            @click="reportPeriod = 'week'"
-          >
-            Неделя
-          </button>
-          <button
-            class="seg-btn"
-            :class="{ on: reportPeriod === 'month' }"
-            @click="reportPeriod = 'month'"
-          >
-            Месяц
-          </button>
+      <!-- ===== Admin: access requests ===== -->
+      <main v-if="tab === 'admin' && isAdmin" class="page">
+        <div class="page-head">
+          <h2>Заявки на доступ</h2>
+          <button class="btn ghost" @click="loadRequests">Обновить</button>
         </div>
-        <input
-          v-model="reportDate"
-          type="date"
-          class="inp"
-          @change="normalizeReportDate"
-        />
-        <span class="muted" style="font-size: 12px"
-          >{{ fmtDateRu(report.from) }} — {{ fmtDateRu(report.to) }}</span
-        >
-      </div>
-      <div class="cash-cards">
-        <div class="stat">
-          <small>Доставлено заказов</small><b>{{ report.orders }}</b>
-        </div>
-        <div class="stat">
-          <small>Бутылей</small><b>{{ report.bottles }}</b>
-        </div>
-        <div class="stat main">
-          <small>Выручка</small><b>{{ report.revenue }} ₽</b>
-        </div>
-        <div class="stat">
-          <small>Наличные</small><b>{{ report.cash }} ₽</b>
-        </div>
-        <div class="stat">
-          <small>Безнал</small><b>{{ report.cashless }} ₽</b>
-        </div>
-        <div class="stat">
-          <small>Терминал</small><b>{{ report.terminal }} ₽</b>
-        </div>
-        <div class="stat">
-          <small>Залоги</small><b>{{ report.deposits }} ₽</b>
-        </div>
-        <div class="stat">
-          <small>Траты</small><b>{{ negMoney(report.expenseSum) }}</b>
-        </div>
-        <div class="stat">
-          <small>Зарплаты</small><b>{{ negMoney(report.salary) }}</b>
-        </div>
-        <div class="stat main">
-          <small>Прибыль</small><b>{{ report.profit }} ₽</b>
-        </div>
-      </div>
-      <div class="cash-cols">
-        <div class="panel">
-          <h3>По курьерам</h3>
-          <table class="grid">
-            <thead>
-              <tr>
-                <th>Курьер</th>
-                <th>Заказов</th>
-                <th>Бутылей</th>
-                <th>Выручка</th>
-                <th>Зарплата</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in report.courierRows" :key="r.id">
-                <td>
-                  <b>{{ r.name }}</b>
-                </td>
-                <td>{{ r.orders }}</td>
-                <td>{{ r.bottles }}</td>
-                <td>{{ r.revenue }} ₽</td>
-                <td>{{ r.salary }} ₽</td>
-              </tr>
-            </tbody>
-          </table>
-          <div v-if="!report.courierRows.length" class="empty-col">
-            За период доставленных заказов нет
-          </div>
-        </div>
-        <div class="panel">
-          <h3>По районам</h3>
-          <table class="grid">
-            <thead>
-              <tr>
-                <th>Район</th>
-                <th>Заказов</th>
-                <th>Бутылей</th>
-                <th>Выручка</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in report.districtRows" :key="r.name">
-                <td>
-                  <b>{{ r.name }}</b>
-                </td>
-                <td>{{ r.orders }}</td>
-                <td>{{ r.bottles }}</td>
-                <td>{{ r.revenue }} ₽</td>
-              </tr>
-            </tbody>
-          </table>
-          <div v-if="!report.districtRows.length" class="empty-col">
-            Нет данных
-          </div>
-        </div>
-      </div>
-    </main>
-
-    <!-- ===== Admin: access requests ===== -->
-    <main v-if="tab === 'admin' && isAdmin" class="page">
-      <div class="page-head">
-        <h2>Заявки на доступ</h2>
-        <button class="btn ghost" @click="loadRequests">Обновить</button>
-      </div>
-      <div v-if="reqError" class="err">{{ reqError }}</div>
-      <div v-for="r in requests" :key="r.id" class="panel req">
-        <div class="req-info">
-          <b>{{ r.name }}</b>
-          <small
-            >{{ r.platform || "—" }} · {{ r.device || "—" }} ·
-            {{ fmtDateTime(r.createdAt) }}</small
-          >
-        </div>
-        <template v-if="reqForms[r.id]">
-          <div class="roles">
-            <label
-              v-for="(lbl, role) in {
-                dispatcher: 'Диспетчер',
-                courier: 'Курьер',
-                helper: 'Помощник',
-              }"
-              :key="role"
-              class="chk"
+        <div v-if="reqError" class="err">{{ reqError }}</div>
+        <div v-for="r in requests" :key="r.id" class="panel req">
+          <div class="req-info">
+            <b>{{ r.name }}</b>
+            <small
+              >{{ r.platform || "—" }} · {{ r.device || "—" }} ·
+              {{ fmtDateTime(r.createdAt) }}</small
             >
-              <input
-                type="checkbox"
-                :checked="reqForms[r.id].roles.includes(role)"
-                @change="toggleRole(reqForms[r.id], role)"
-              />
-              {{ lbl }}
-            </label>
           </div>
-          <label class="chk"
-            ><input v-model="reqForms[r.id].showPhone" type="checkbox" /> Видит
-            телефон</label
-          >
-          <label v-if="reqForms[r.id].roles.includes('courier')" class="chk"
-            ><input v-model="reqForms[r.id].showKanban" type="checkbox" />
-            Показывать столбик в канбане</label
-          >
-          <div class="row">
-            <label class="lbl inline">Ставка ₽/бут</label>
-            <input
-              v-model="reqForms[r.id].ratePerBottle"
-              type="number"
-              class="inp small"
-            />
-            <label
-              v-if="reqForms[r.id].roles.includes('helper')"
-              class="lbl inline"
-              >Курьер</label
-            >
-            <select
-              v-if="reqForms[r.id].roles.includes('helper')"
-              v-model="reqForms[r.id].courierId"
-              class="inp"
-            >
-              <option value="">—</option>
-              <option v-for="c in couriers" :key="c.id" :value="c.id">
-                {{ c.name }}
-              </option>
-            </select>
-          </div>
-          <div class="req-actions">
-            <button class="btn primary" @click="approveReq(r)">
-              Подтвердить
-            </button>
-            <button class="btn ghost" @click="rejectReq(r)">Отклонить</button>
-          </div>
-        </template>
-      </div>
-      <div v-if="!requests.length && !reqError" class="empty-col">
-        Новых заявок нет
-      </div>
-
-      <div class="page-head" style="margin-top: 22px">
-        <h2>Сотрудники</h2>
-        <button class="btn primary" @click="openStaffModal(null)">
-          + Добавить сотрудника
-        </button>
-        <span class="muted" style="font-size: 12px"
-          >Сотрудник вводит это имя при первом запуске приложения — доступ
-          выдаётся сразу, без заявки.</span
-        >
-      </div>
-      <table class="grid">
-        <thead>
-          <tr>
-            <th>Имя</th>
-            <th>Роли</th>
-            <th>Ставка</th>
-            <th>Телефон</th>
-            <th>В канбане</th>
-            <th>Помощник у</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="u in staffUsers" :key="u.id">
-            <td>
-              <b>{{ u.name }}</b>
-              <span
-                v-if="u.status === 'pending'"
-                class="tag"
-                style="margin-left: 6px"
-                >ждёт подтверждения</span
-              >
-            </td>
-            <td>{{ staffRolesText(u) }}</td>
-            <td>{{ u.ratePerBottle || 0 }} ₽/бут</td>
-            <td>
-              <span v-if="u.permissions?.show_phone !== false" class="pill ok"
-                >видит</span
-              >
-              <span v-else class="pill warn">скрыт</span>
-            </td>
-            <td>
+          <template v-if="reqForms[r.id]">
+            <div class="roles">
               <label
-                v-if="(u.roles || []).includes('courier')"
+                v-for="(lbl, role) in {
+                  dispatcher: 'Диспетчер',
+                  courier: 'Курьер',
+                  helper: 'Помощник',
+                }"
+                :key="role"
                 class="chk"
-                title="Показывать столбик курьера в канбане"
               >
                 <input
                   type="checkbox"
-                  :checked="courierInKanban(u)"
-                  @change="toggleCourierKanban(u)"
+                  :checked="reqForms[r.id].roles.includes(role)"
+                  @change="toggleRole(reqForms[r.id], role)"
                 />
+                {{ lbl }}
               </label>
-              <span v-else class="muted">—</span>
-            </td>
-            <td>{{ staffCourierName(u) }}</td>
-            <td style="text-align: right">
-              <button class="btn small ghost" @click="openStaffModal(u)">
-                Изменить
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <div v-if="!staffUsers.length" class="empty-col">
-        Сотрудников пока нет
-      </div>
-    </main>
-
-    <!-- ===== Settings ===== -->
-    <main v-if="tab === 'settings' && isDispatcher" class="page">
-      <div class="page-head">
-        <h2>Настройки</h2>
-        <button class="btn ghost" @click="fillSettingsForm">
-          Сбросить изменения
-        </button>
-      </div>
-      <div class="settings-grid">
-        <section class="set-card">
-          <h3>Подключение</h3>
-          <div class="field">
-            <label>Адрес сервера</label>
-            <div class="row">
-              <input v-model="settingsForm.serverUrl" class="inp" />
-              <button class="btn ghost" @click="applyServerUrl">
-                Применить
-              </button>
             </div>
-          </div>
-          <p class="hint">
-            Локально: http://IP-компьютера:8080; после переезда на VPS —
-            https://ваш-домен.
-          </p>
-        </section>
-
-        <section class="set-card">
-          <h3>Город доставки</h3>
-          <div class="field">
-            <label>Город</label>
-            <input
-              v-model="settingsForm.city"
-              class="inp"
-              placeholder="Донецк"
-            />
-          </div>
-          <p class="hint">
-            Помогает точнее геокодировать адреса в авто-маршруте.
-          </p>
-        </section>
-
-        <section class="set-card wide">
-          <h3>
-            Адреса старта и финиша
-            <span class="h-sub">— реальные адреса склада, гаража или базы</span>
-          </h3>
-          <p class="hint">
-            Эти адреса выбираются в окне «Авто-маршрут» как начало и конец
-            рейса. Выберите из базы адресов (подсказки при вводе) или введите
-            адрес вручную.
-          </p>
-          <div v-if="places.length" class="places-row places-list">
-            <span v-for="p in places" :key="p" class="place-chip real">
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
+            <label class="chk"
+              ><input v-model="reqForms[r.id].showPhone" type="checkbox" />
+              Видит телефон</label
+            >
+            <label v-if="reqForms[r.id].roles.includes('courier')" class="chk"
+              ><input v-model="reqForms[r.id].showKanban" type="checkbox" />
+              Показывать столбик в канбане</label
+            >
+            <div class="row">
+              <label class="lbl inline">Ставка ₽/бут</label>
+              <input
+                v-model="reqForms[r.id].ratePerBottle"
+                type="number"
+                class="inp small"
+              />
+              <label
+                v-if="reqForms[r.id].roles.includes('helper')"
+                class="lbl inline"
+                >Курьер</label
               >
-                <path d="M12 21s7-5.3 7-11a7 7 0 1 0-14 0c0 5.7 7 11 7 11Z" />
-                <circle cx="12" cy="10" r="2.5" />
-              </svg>
-              <span class="place-text">{{ p }}</span>
-              <button
-                type="button"
-                class="place-del"
-                title="Удалить адрес"
-                @click="removePlace(p)"
+              <select
+                v-if="reqForms[r.id].roles.includes('helper')"
+                v-model="reqForms[r.id].courierId"
+                class="inp"
               >
+                <option value="">—</option>
+                <option v-for="c in couriers" :key="c.id" :value="c.id">
+                  {{ c.name }}
+                </option>
+              </select>
+            </div>
+            <div class="req-actions">
+              <button class="btn primary" @click="approveReq(r)">
+                Подтвердить
+              </button>
+              <button class="btn ghost" @click="rejectReq(r)">Отклонить</button>
+            </div>
+          </template>
+        </div>
+        <div v-if="!requests.length && !reqError" class="empty-col">
+          Новых заявок нет
+        </div>
+
+        <div class="page-head" style="margin-top: 22px">
+          <h2>Сотрудники</h2>
+          <button class="btn primary" @click="openStaffModal(null)">
+            + Добавить сотрудника
+          </button>
+          <span class="muted" style="font-size: 12px"
+            >Сотрудник вводит это имя при первом запуске приложения — доступ
+            выдаётся сразу, без заявки.</span
+          >
+        </div>
+        <table class="grid">
+          <thead>
+            <tr>
+              <th>Имя</th>
+              <th>Роли</th>
+              <th>Ставка</th>
+              <th>Телефон</th>
+              <th>В канбане</th>
+              <th>Помощник у</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="u in staffUsers" :key="u.id">
+              <td>
+                <b>{{ u.name }}</b>
+                <span
+                  v-if="u.status === 'pending'"
+                  class="tag"
+                  style="margin-left: 6px"
+                  >ждёт подтверждения</span
+                >
+              </td>
+              <td>{{ staffRolesText(u) }}</td>
+              <td>{{ u.ratePerBottle || 0 }} ₽/бут</td>
+              <td>
+                <span v-if="u.permissions?.show_phone !== false" class="pill ok"
+                  >видит</span
+                >
+                <span v-else class="pill warn">скрыт</span>
+              </td>
+              <td>
+                <label
+                  v-if="(u.roles || []).includes('courier')"
+                  class="chk"
+                  title="Показывать столбик курьера в канбане"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="courierInKanban(u)"
+                    @change="toggleCourierKanban(u)"
+                  />
+                </label>
+                <span v-else class="muted">—</span>
+              </td>
+              <td>{{ staffCourierName(u) }}</td>
+              <td style="text-align: right">
+                <button class="btn small ghost" @click="openStaffModal(u)">
+                  Изменить
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-if="!staffUsers.length" class="empty-col">
+          Сотрудников пока нет
+        </div>
+      </main>
+
+      <!-- ===== Settings ===== -->
+      <main v-if="tab === 'settings' && isDispatcher" class="page">
+        <div class="page-head">
+          <h2>Настройки</h2>
+          <button class="btn ghost" @click="fillSettingsForm">
+            Сбросить изменения
+          </button>
+        </div>
+        <div class="settings-grid">
+          <section class="set-card">
+            <h3>Подключение</h3>
+            <div class="field">
+              <label>База данных (строка подключения)</label>
+              <div class="row">
+                <input
+                  v-model="settingsForm.serverUrl"
+                  class="inp"
+                  placeholder="оставьте пустым — используется встроенная БД"
+                />
+                <button class="btn ghost" @click="applyServerUrl">
+                  Применить
+                </button>
+              </div>
+            </div>
+            <p class="hint">
+              Обычно поле пустое: адрес Amvera PostgreSQL встроен в приложение.
+              Строку подключения указывают только для переключения на другую БД.
+            </p>
+          </section>
+
+          <section class="set-card">
+            <h3>Город доставки</h3>
+            <div class="field">
+              <label>Город</label>
+              <input
+                v-model="settingsForm.city"
+                class="inp"
+                placeholder="Донецк"
+              />
+            </div>
+            <p class="hint">
+              Помогает точнее геокодировать адреса в авто-маршруте.
+            </p>
+          </section>
+
+          <section class="set-card wide">
+            <h3>
+              Адреса старта и финиша
+              <span class="h-sub"
+                >— реальные адреса склада, гаража или базы</span
+              >
+            </h3>
+            <p class="hint">
+              Эти адреса выбираются в окне «Авто-маршрут» как начало и конец
+              рейса. Выберите из базы адресов (подсказки при вводе) или введите
+              адрес вручную.
+            </p>
+            <div v-if="places.length" class="places-row places-list">
+              <span v-for="p in places" :key="p" class="place-chip real">
                 <svg
-                  width="11"
-                  height="11"
+                  width="13"
+                  height="13"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  stroke-width="2.2"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M12 21s7-5.3 7-11a7 7 0 1 0-14 0c0 5.7 7 11 7 11Z" />
+                  <circle cx="12" cy="10" r="2.5" />
+                </svg>
+                <span class="place-text">{{ p }}</span>
+                <button
+                  type="button"
+                  class="place-del"
+                  title="Удалить адрес"
+                  @click="removePlace(p)"
+                >
+                  <svg
+                    width="11"
+                    height="11"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                  >
+                    <path d="M6 6l12 12M18 6 6 18" />
+                  </svg>
+                </button>
+              </span>
+            </div>
+            <div v-else class="places-empty">
+              Пока не добавлено ни одного адреса
+            </div>
+            <div class="place-add-row">
+              <div class="place-add-wrap">
+                <input
+                  v-model="newPlace"
+                  class="inp"
+                  placeholder="Например: Донецк, Артёма 1 — склад"
+                  @focus="showPlaceSuggest = true"
+                  @input="showPlaceSuggest = true"
+                  @keyup.enter="addPlace"
+                  @blur="hidePlaceSuggest"
+                  @keydown.esc="showPlaceSuggest = false"
+                />
+                <div
+                  v-if="showPlaceSuggest && placeSuggestions.length"
+                  class="suggest place-suggest"
+                >
+                  <div
+                    v-for="a in placeSuggestions"
+                    :key="a.id"
+                    class="suggest-row"
+                    @mousedown.prevent="pickPlaceAddress(a)"
+                  >
+                    <b>{{ a.canonical }}</b>
+                    <small
+                      >{{ districtName(a.districtId) || "—"
+                      }}<template v-if="a.phones?.length">
+                        · {{ a.phones[0] }}</template
+                      ></small
+                    >
+                  </div>
+                </div>
+              </div>
+              <button type="button" class="btn primary" @click="addPlace">
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
                   stroke-linecap="round"
                 >
-                  <path d="M6 6l12 12M18 6 6 18" />
+                  <path d="M12 5v14M5 12h14" />
                 </svg>
+                Добавить адрес
               </button>
-            </span>
-          </div>
-          <div v-else class="places-empty">
-            Пока не добавлено ни одного адреса
-          </div>
-          <div class="place-add-row">
-            <div class="place-add-wrap">
+            </div>
+          </section>
+
+          <section class="set-card">
+            <h3>Тарифы, залог и параметры маршрута</h3>
+            <div class="set-grid3">
+              <div class="field">
+                <label>1 бутыль, ₽</label>
+                <input
+                  v-model.number="settingsForm.t1"
+                  type="number"
+                  class="inp"
+                />
+              </div>
+              <div class="field">
+                <label>2 бутыли, ₽/шт</label>
+                <input
+                  v-model.number="settingsForm.t2"
+                  type="number"
+                  class="inp"
+                />
+              </div>
+              <div class="field">
+                <label>3+ бутылей, ₽/шт</label>
+                <input
+                  v-model.number="settingsForm.t3"
+                  type="number"
+                  class="inp"
+                />
+              </div>
+              <div class="field">
+                <label>Залог за бутыль, ₽</label>
+                <input
+                  v-model.number="settingsForm.deposit"
+                  type="number"
+                  class="inp"
+                  :disabled="!isAdmin"
+                />
+              </div>
+              <div class="field">
+                <label>Помпа, ₽/шт</label>
+                <input
+                  v-model.number="settingsForm.pumpPrice"
+                  type="number"
+                  min="0"
+                  class="inp"
+                  :disabled="!isAdmin"
+                />
+              </div>
+              <div class="field">
+                <label>Время на точку, мин</label>
+                <input
+                  v-model.number="settingsForm.serviceMin"
+                  type="number"
+                  class="inp"
+                />
+              </div>
+              <div class="field">
+                <label>Радиус группировки, м</label>
+                <input
+                  v-model.number="settingsForm.groupRadius"
+                  type="number"
+                  class="inp"
+                />
+              </div>
+            </div>
+            <p class="hint">
+              Тарифы применяются к новым заказам; индивидуальная цена адреса
+              хранится в карточке адреса. Цены залога и помпы меняет только
+              администратор.
+            </p>
+          </section>
+
+          <section class="set-card">
+            <h3>Карты и переходный период</h3>
+            <div class="field">
+              <label>Ключ Geoapify (пусто — OpenStreetMap/Nominatim)</label>
               <input
-                v-model="newPlace"
+                v-model="settingsForm.geoapifyKey"
                 class="inp"
-                placeholder="Например: Донецк, Артёма 1 — склад"
-                @focus="showPlaceSuggest = true"
-                @input="showPlaceSuggest = true"
-                @keyup.enter="addPlace"
-                @blur="hidePlaceSuggest"
-                @keydown.esc="showPlaceSuggest = false"
+                placeholder="API-ключ Geoapify"
               />
-              <div
-                v-if="showPlaceSuggest && placeSuggestions.length"
-                class="suggest place-suggest"
+            </div>
+            <div class="field" style="margin-top: 10px">
+              <label
+                >Адрес скрипта дублирования в Google Таблицу (пусто —
+                выключено)</label
               >
+              <input
+                v-model="settingsForm.bridgeUrl"
+                class="inp"
+                placeholder="https://script.google.com/macros/s/…/exec"
+              />
+            </div>
+          </section>
+
+          <section class="set-card wide">
+            <h3>
+              Нерабочие дни
+              <span class="h-sub">— праздники, когда служба отдыхает</span>
+            </h3>
+            <p class="hint">
+              Воскресенья — выходные всегда. Добавьте праздничные даты: они
+              исчезнут из ленты дат, а активные заказы на них перенесутся на
+              ближайший рабочий день. Убрать дату можно и правым кликом по ней в
+              нижней ленте.
+            </p>
+            <div v-if="holidays.length" class="places-row places-list">
+              <span v-for="d in holidays" :key="d" class="place-chip real">
+                <span class="place-text">{{ fmtDate(d) }}</span>
+                <button
+                  type="button"
+                  class="place-del"
+                  title="Снова сделать день рабочим"
+                  @click="removeHoliday(d)"
+                >
+                  <svg
+                    width="11"
+                    height="11"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                  >
+                    <path d="M6 6l12 12M18 6 6 18" />
+                  </svg>
+                </button>
+              </span>
+            </div>
+            <div v-else class="places-empty">
+              Праздничных нерабочих дней нет
+            </div>
+            <div class="pump-add-row">
+              <input
+                v-model="holidayInput"
+                type="date"
+                class="inp holiday-date-inp"
+              />
+              <button type="button" class="btn primary" @click="addHoliday">
+                Убрать дату
+              </button>
+            </div>
+          </section>
+
+          <section class="set-card wide">
+            <h3>
+              Оформление
+              <span class="h-sub">— тема интерфейса на этом компьютере</span>
+            </h3>
+            <div class="theme-choice">
+              <button
+                type="button"
+                class="theme-opt"
+                :class="{ on: !darkTheme }"
+                @click="darkTheme = false"
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                >
+                  <circle cx="12" cy="12" r="4" />
+                  <path
+                    d="M12 2.5v2.2M12 19.3v2.2M4.3 4.3l1.6 1.6M18.1 18.1l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.3 19.7l1.6-1.6M18.1 5.9l1.6-1.6"
+                  />
+                </svg>
+                Светлая
+              </button>
+              <button
+                type="button"
+                class="theme-opt"
+                :class="{ on: darkTheme }"
+                @click="darkTheme = true"
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"
+                  />
+                </svg>
+                Тёмная
+              </button>
+            </div>
+            <p class="hint">Применяется сразу и запоминается на этом ПК.</p>
+            <div class="field" style="margin-top: 12px">
+              <label>Цвет темы (акцент)</label>
+              <div class="accent-grid">
+                <button
+                  v-for="a in accentThemes"
+                  :key="a.id"
+                  type="button"
+                  class="accent-opt"
+                  :class="{ on: accentId === a.id }"
+                  :title="a.name"
+                  @click="accentId = a.id"
+                >
+                  <span class="accent-dot" :style="{ background: a.color }">
+                    <svg
+                      v-if="accentId === a.id"
+                      width="11"
+                      height="11"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="m5 12.5 4.5 4.5L19 7.5" />
+                    </svg>
+                  </span>
+                  {{ a.name }}
+                </button>
+              </div>
+            </div>
+            <p class="hint">
+              Выберите один из 10 цветов — кнопки, вкладки, подсветка и карточки
+              перекрасятся сразу; выбор запоминается на этом ПК.
+            </p>
+          </section>
+        </div>
+        <div class="settings-actions">
+          <button class="btn primary" @click="saveSettings">
+            Сохранить настройки
+          </button>
+        </div>
+      </main>
+
+      <footer
+        v-if="tab === 'orders'"
+        ref="bottomBar"
+        class="bottombar"
+        :class="{ 'drag-over-days': !!dragId }"
+      >
+        <span v-if="dragId" class="drop-days-hint">
+          Отпустите на дату, чтобы перенести
+          {{ dragCount > 1 ? dragCount + " заказов" : "заказ" }}
+        </span>
+        <div class="daytabs">
+          <button
+            v-for="d in dateTabs"
+            :key="d"
+            class="daytab"
+            :class="{
+              active: d === activeDate,
+              today: d === todayDate,
+              overday: overDay === d,
+            }"
+            :title="
+              dragId
+                ? 'Перенести на ' + fmtDate(d)
+                : 'Правый клик — убрать дату из рабочих'
+            "
+            @click="
+              activeDate = d;
+              cashDate = d;
+            "
+            @contextmenu.prevent="removeWorkDate(d)"
+            @dragover.prevent="onDayTabDragOver(d)"
+            @dragleave="onDayTabDragLeave(d)"
+            @drop.prevent.stop="onDropOnDay(d)"
+          >
+            {{ shortDate(d) }}
+          </button>
+        </div>
+      </footer>
+
+      <!-- ===== Move to another day modal ===== -->
+      <div
+        v-if="moveDayModal"
+        class="modal-bg"
+        @click.self="moveDayModal = false"
+      >
+        <div class="modal narrow">
+          <h3>
+            Перенести на другой день
+            <button class="x" @click="moveDayModal = false">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              >
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            </button>
+          </h3>
+          <p class="hint">
+            Выбрано заказов: {{ selectedCount }}. Заказы переедут на выбранный
+            день с сохранением курьера и состава.
+          </p>
+          <div class="move-chips">
+            <button
+              class="btn small ghost"
+              @click="moveDayDate = tomorrowStr()"
+            >
+              Завтра
+            </button>
+            <button
+              class="btn small ghost"
+              @click="moveDayDate = dayAfterStr()"
+            >
+              Послезавтра
+            </button>
+            <button
+              class="btn small ghost"
+              @click="moveDayDate = workdayDate(addDaysStr(activeDate, 7))"
+            >
+              Через неделю
+            </button>
+          </div>
+          <div class="field" style="margin-top: 10px">
+            <label>Дата доставки</label>
+            <input
+              v-model="moveDayDate"
+              type="date"
+              class="inp"
+              @change="normalizeMoveDayDate"
+            />
+          </div>
+          <div class="modal-foot">
+            <div class="grow"></div>
+            <button class="btn ghost" @click="moveDayModal = false">
+              Отмена
+            </button>
+            <button class="btn primary" @click="confirmMoveDay">
+              Перенести на {{ fmtDate(moveDayDate) }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== Auto route modal ===== -->
+      <div v-if="routeModal" class="modal-bg" @click.self="routeModal = false">
+        <div class="modal">
+          <h3>
+            Авто-маршрут на {{ shortDate(activeDate) }}
+            <button class="x" @click="routeModal = false">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              >
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            </button>
+          </h3>
+          <div class="route-form">
+            <div class="field">
+              <label>Курьер</label>
+              <select v-model="routeForm.courierId" class="inp">
+                <option v-for="c in couriers" :key="c.id" :value="c.id">
+                  {{ c.name }}
+                </option>
+              </select>
+            </div>
+            <template v-if="places.length">
+              <div class="field">
+                <label>
+                  Начало рейса
+                  <button
+                    type="button"
+                    class="link-btn"
+                    @click="openSettingsFromRoute"
+                  >
+                    изменить адреса
+                  </button>
+                </label>
+                <select v-model="routeForm.start" class="inp">
+                  <option v-for="p in places" :key="p" :value="p">
+                    {{ p }}
+                  </option>
+                </select>
+              </div>
+              <div class="field">
+                <label>
+                  Конец рейса
+                  <button
+                    type="button"
+                    class="link-btn"
+                    @click="routeForm.end = routeForm.start"
+                  >
+                    как начало
+                  </button>
+                </label>
+                <select v-model="routeForm.end" class="inp">
+                  <option v-for="p in places" :key="p" :value="p">
+                    {{ p }}
+                  </option>
+                </select>
+              </div>
+            </template>
+            <div v-else class="field span3 route-noplaces">
+              <div>
+                <b>Адреса старта и финиша не заданы</b>
+                <div class="muted" style="font-size: 12px; margin-top: 2px">
+                  Добавьте реальные адреса склада, гаража или базы в Настройках.
+                </div>
+              </div>
+              <button
+                type="button"
+                class="btn primary"
+                @click="openSettingsFromRoute"
+              >
+                Перейти в Настройки
+              </button>
+            </div>
+            <div class="field">
+              <label>Загрузка, бутылей</label>
+              <input
+                v-model.number="routeForm.load"
+                type="number"
+                min="1"
+                class="inp"
+              />
+            </div>
+            <div class="field">
+              <label>Выезд</label>
+              <input v-model="routeForm.startTime" type="time" class="inp" />
+            </div>
+            <div class="field">
+              <label>Город</label>
+              <input
+                v-model="routeForm.city"
+                class="inp"
+                placeholder="как в настройках"
+              />
+            </div>
+          </div>
+          <div class="row" style="margin-top: 12px">
+            <button
+              class="btn primary"
+              :disabled="routeLoading"
+              @click="callRoutePlan"
+            >
+              {{ routeLoading ? "Строю маршрут…" : "Построить маршрут" }}
+            </button>
+            <span v-if="routeLoading" class="muted" style="font-size: 12px"
+              >Геокодинг и расчёт по дорогам могут занять до минуты…</span
+            >
+          </div>
+          <div v-if="routeError" class="err" style="margin-top: 10px">
+            {{ routeError }}
+          </div>
+          <template v-if="routeResult">
+            <div v-if="routeResult.message" class="route-msg">
+              {{ routeResult.message }}
+            </div>
+            <div v-if="routeResult.totalTime" class="route-totals">
+              <span>В пути: {{ fmtDur(routeResult.totalTime) }}</span>
+              <span>Пробег: {{ fmtDist(routeResult.totalDist) }}</span>
+              <span v-if="routeResult.start"
+                >Старт: {{ routeResult.start.label || routeForm.start }}</span
+              >
+            </div>
+            <table v-if="routeResult.rows?.length" class="grid route-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Адрес</th>
+                  <th>Бут.</th>
+                  <th>Прибытие</th>
+                  <th>Плечо</th>
+                  <th>Статус</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(r, i) in routeResult.rows" :key="i">
+                  <td>
+                    <span v-if="r.status === 'ok'" class="route-no">{{
+                      routeRowNo(r, i)
+                    }}</span>
+                    <span v-else class="muted">—</span>
+                  </td>
+                  <td>
+                    <b>{{ r.address }}</b>
+                    <div v-if="r.isOrg" class="meta" style="margin-top: 3px">
+                      <span class="tag org">Организация</span>
+                    </div>
+                  </td>
+                  <td>{{ r.qty }}</td>
+                  <td>{{ r.eta || "—" }}</td>
+                  <td>
+                    {{
+                      r.sameVisit
+                        ? "там же"
+                        : fmtDur(r.legDuration) + " · " + fmtDist(r.legDistance)
+                    }}
+                  </td>
+                  <td>
+                    <span v-if="r.status === 'ok'" class="pill ok"
+                      >в маршруте</span
+                    >
+                    <span v-else class="pill warn">уточнить: {{ r.note }}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-if="routeResult.remaining?.length" class="route-remaining">
+              Осталось на следующий рейс:
+              {{ routeResult.remaining.length }} адр. —
+              {{ remainingBottles(routeResult.remaining) }} бут.
+            </div>
+          </template>
+          <div class="modal-foot">
+            <div class="grow"></div>
+            <button class="btn ghost" @click="routeModal = false">
+              Закрыть
+            </button>
+            <button
+              class="btn primary"
+              :disabled="
+                !routeResult ||
+                !(routeResult.rows || []).some(
+                  (r: any) => r.id && r.status === 'ok',
+                )
+              "
+              @click="applyRouteOrder"
+            >
+              Применить порядок
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== Staff modal ===== -->
+      <div v-if="staffModal" class="modal-bg" @click.self="staffModal = false">
+        <div class="modal narrow">
+          <h3>
+            {{ staffEditing ? "Сотрудник" : "Новый сотрудник" }}
+            <button class="x" @click="staffModal = false">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              >
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            </button>
+          </h3>
+          <div class="form-grid one">
+            <div class="field">
+              <label>Имя (как будет вводить в приложении)</label>
+              <input
+                v-model="staffForm.name"
+                class="inp"
+                placeholder="Сергей Петрович"
+              />
+            </div>
+            <div class="field">
+              <label>Роли</label>
+              <div class="roles">
+                <label
+                  v-for="(lbl, role) in {
+                    dispatcher: 'Диспетчер',
+                    courier: 'Курьер',
+                    helper: 'Помощник (грузчик)',
+                  }"
+                  :key="role"
+                  class="chk"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="staffForm.roles.includes(role)"
+                    @change="toggleStaffRole(role)"
+                  />
+                  {{ lbl }}
+                </label>
+              </div>
+            </div>
+            <div class="field">
+              <label>Ставка за бутыль, ₽</label>
+              <input
+                v-model.number="staffForm.ratePerBottle"
+                type="number"
+                class="inp"
+              />
+            </div>
+            <label class="chk">
+              <input v-model="staffForm.showPhone" type="checkbox" /> Видит
+              телефон клиента
+            </label>
+            <label v-if="staffForm.roles.includes('courier')" class="chk">
+              <input v-model="staffForm.showKanban" type="checkbox" />
+              Показывать столбик в канбане
+            </label>
+            <div v-if="staffForm.roles.includes('helper')" class="field">
+              <label>Помощник привязан к курьеру</label>
+              <select v-model="staffForm.courierId" class="inp">
+                <option value="">—</option>
+                <option
+                  v-for="c in couriers.filter(
+                    (x: any) => x.id !== staffForm.id,
+                  )"
+                  :key="c.id"
+                  :value="c.id"
+                >
+                  {{ c.name }}
+                </option>
+              </select>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <div class="grow"></div>
+            <button class="btn ghost" @click="staffModal = false">
+              Отмена
+            </button>
+            <button class="btn primary" @click="saveStaff">Сохранить</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== Order modal ===== -->
+      <div v-if="orderModal" class="modal-bg" @click.self="orderModal = false">
+        <div class="modal">
+          <h3>
+            {{ isNewOrder ? "Новый заказ" : "Заказ" }}
+            <button class="x" @click="orderModal = false">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              >
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            </button>
+          </h3>
+          <div class="form-grid">
+            <div class="form-section">Куда и когда</div>
+            <div class="field span2">
+              <label>Адрес</label>
+              <input
+                :value="addressSuggest || orderForm.addressText"
+                class="inp"
+                @focus="showAddrList = true"
+                @input="
+                  onAddressInput(($event.target as HTMLInputElement).value)
+                "
+                placeholder="Начните вводить адрес или синоним…"
+              />
+              <div v-if="showAddrList && addressOptions.length" class="suggest">
                 <div
-                  v-for="a in placeSuggestions"
+                  v-for="a in addressOptions"
                   :key="a.id"
                   class="suggest-row"
-                  @mousedown.prevent="pickPlaceAddress(a)"
+                  @mousedown.prevent="chooseAddress(a)"
                 >
-                  <b>{{ a.canonical }}</b>
-                  <small
-                    >{{ districtName(a.districtId) || "—"
+                  <b>{{ a.canonical }}</b
+                  ><small
+                    >{{ districtName(a.districtId) }} · {{ addressPriceText(a)
                     }}<template v-if="a.phones?.length">
                       · {{ a.phones[0] }}</template
                     ></small
@@ -3938,1405 +4731,746 @@ function fmtDateTime(ms: number) {
                 </div>
               </div>
             </div>
-            <button type="button" class="btn primary" @click="addPlace">
+            <div class="field">
+              <label>
+                Район
+                <span class="muted" style="font-weight: 500"
+                  >— изменится и в базе адреса</span
+                >
+              </label>
+              <select
+                v-model="orderForm.district"
+                class="inp"
+                @change="onOrderDistrictChange"
+              >
+                <option value="">—</option>
+                <option v-for="d in districts" :key="d.id" :value="d.name">
+                  {{ d.name }}
+                </option>
+                <option value="__new__">＋ Новый район…</option>
+              </select>
+              <div v-if="newDistrictMode" class="new-district-row">
+                <input
+                  v-model="newDistrictName"
+                  class="inp"
+                  placeholder="Название нового района"
+                  @keyup.enter="addOrderDistrict"
+                  @keydown.esc="cancelOrderDistrict"
+                />
+                <button
+                  type="button"
+                  class="btn small primary"
+                  @click="addOrderDistrict"
+                >
+                  ОК
+                </button>
+                <button
+                  type="button"
+                  class="btn small ghost"
+                  @click="cancelOrderDistrict"
+                >
+                  Отмена
+                </button>
+              </div>
+            </div>
+            <div class="field">
+              <label>Телефон</label>
+              <input v-model="orderForm.phone" class="inp" />
+            </div>
+            <div class="field">
+              <label>День доставки</label>
+              <input
+                v-model="orderForm.deliveryDate"
+                type="date"
+                class="inp"
+                @change="normalizeOrderDate"
+              />
+            </div>
+            <div class="field">
+              <label>Курьер</label>
+              <select v-model="orderForm.courierId" class="inp">
+                <option value="">— не назначен</option>
+                <option v-for="c in couriers" :key="c.id" :value="c.id">
+                  {{ c.name }}
+                </option>
+              </select>
+            </div>
+            <label class="chk span2">
+              <input v-model="orderForm.isOrg" type="checkbox" /> Организация
+            </label>
+
+            <div class="form-section">Состав заказа</div>
+            <div class="field span2">
+              <label>Количество воды</label>
+              <div ref="bottleButtonsRow" class="qbtns qbtns-fill">
+                <button
+                  v-for="n in bottleButtons"
+                  :key="n"
+                  class="qb"
+                  :class="{ on: Number(orderForm.bottles) === n }"
+                  @click="
+                    orderForm.bottles = n;
+                    recalcPrice();
+                  "
+                >
+                  {{ n }}
+                </button>
+              </div>
+            </div>
+            <div class="field span2">
+              <label>Другое количество</label>
+              <div class="qty-extra-row">
+                <input
+                  v-model.number="orderForm.bottles"
+                  type="number"
+                  min="0"
+                  class="inp qty-extra-inp"
+                  @input="recalcPrice"
+                />
+                <label class="chk">
+                  <input
+                    type="checkbox"
+                    :checked="orderForm.kind === 'exchange'"
+                    @change="onExchangeToggle"
+                  />
+                  Обмен
+                </label>
+              </div>
+            </div>
+            <div class="field">
+              <label
+                >Залоги
+                <span class="muted">({{ depositAmount() }} ₽/бут)</span></label
+              >
+              <input
+                v-model.number="orderForm.depositBottles"
+                type="number"
+                min="0"
+                class="inp"
+                @input="recalcPrice"
+              />
+            </div>
+            <div class="field">
+              <label
+                >Помпы
+                <span class="muted">({{ pumpAmount() }} ₽/шт)</span></label
+              >
+              <input
+                v-model.number="orderForm.pumpQty"
+                type="number"
+                min="0"
+                class="inp"
+                @input="recalcPrice"
+              />
+            </div>
+            <div class="field">
+              <label>Оплата</label>
+              <select v-model="orderForm.payment" class="inp">
+                <option value="cash">Наличные</option>
+                <option value="cashless">Безнал</option>
+                <option value="terminal">Терминал</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Цена, ₽</label>
+              <input
+                v-model.number="orderForm.priceTotal"
+                type="number"
+                class="inp"
+              />
+            </div>
+            <div class="field">
+              <label>Цена за бутыль (пусто = тариф)</label>
+              <input
+                v-model="orderForm.pricePerBottle"
+                type="number"
+                class="inp"
+                placeholder="тариф"
+              />
+            </div>
+
+            <div class="form-section">Примечание</div>
+            <div class="field span2">
+              <label>Как найти и что учесть</label>
+              <input
+                v-model="orderForm.note"
+                class="inp"
+                placeholder="подъезд, этаж, кабинет, у дежурного…"
+              />
+            </div>
+          </div>
+          <div v-if="!isNewOrder" class="move-row">
+            <span class="move-label">Перенести на день:</span>
+            <button
+              class="btn small ghost"
+              @click="moveCurrentOrderTo(tomorrowStr())"
+            >
+              Завтра
+            </button>
+            <button
+              class="btn small ghost"
+              @click="moveCurrentOrderTo(dayAfterStr())"
+            >
+              Послезавтра
+            </button>
+            <input
+              v-model="moveDate"
+              type="date"
+              class="inp move-date"
+              @change="normalizeMoveDate"
+            />
+            <button
+              class="btn small primary"
+              @click="moveCurrentOrderTo(moveDate)"
+            >
+              Перенести
+            </button>
+          </div>
+          <div class="modal-foot">
+            <button
+              v-if="!isNewOrder"
+              class="btn ghost danger"
+              @click="cancelOrder"
+            >
+              Отменить заказ
+            </button>
+            <button
+              v-if="!isNewOrder"
+              class="btn ghost danger"
+              @click="deleteCurrentOrder"
+            >
+              Удалить заказ
+            </button>
+            <button
+              v-if="!isNewOrder && orderForm.status === 'delivered'"
+              class="btn ghost"
+              @click="returnCurrentToWork"
+            >
+              Вернуть в неотвезённые
+            </button>
+            <button
+              v-if="
+                !isNewOrder &&
+                orderForm.status !== 'delivered' &&
+                orderForm.status !== 'cancelled'
+              "
+              class="btn ghost"
+              @click="markCurrentDelivered"
+            >
+              Отметить доставленным
+            </button>
+            <div class="grow"></div>
+            <button class="btn ghost" @click="orderModal = false">
+              Закрыть
+            </button>
+            <button class="btn primary" @click="saveOrder">Сохранить</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== Merge addresses modal ===== -->
+      <div v-if="mergeModal" class="modal-bg" @click.self="mergeModal = false">
+        <div class="modal narrow">
+          <h3>
+            Объединить адреса ({{ mergeCandidates.length }})
+            <button class="x" @click="mergeModal = false">
               <svg
-                width="13"
-                height="13"
+                width="14"
+                height="14"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
                 stroke-width="2"
                 stroke-linecap="round"
               >
-                <path d="M12 5v14M5 12h14" />
+                <path d="M6 6l12 12M18 6 6 18" />
               </svg>
-              Добавить адрес
             </button>
-          </div>
-        </section>
-
-        <section class="set-card">
-          <h3>Тарифы, залог и параметры маршрута</h3>
-          <div class="set-grid3">
-            <div class="field">
-              <label>1 бутыль, ₽</label>
-              <input
-                v-model.number="settingsForm.t1"
-                type="number"
-                class="inp"
-              />
-            </div>
-            <div class="field">
-              <label>2 бутыли, ₽/шт</label>
-              <input
-                v-model.number="settingsForm.t2"
-                type="number"
-                class="inp"
-              />
-            </div>
-            <div class="field">
-              <label>3+ бутылей, ₽/шт</label>
-              <input
-                v-model.number="settingsForm.t3"
-                type="number"
-                class="inp"
-              />
-            </div>
-            <div class="field">
-              <label>Залог за бутыль, ₽</label>
-              <input
-                v-model.number="settingsForm.deposit"
-                type="number"
-                class="inp"
-                :disabled="!isAdmin"
-              />
-            </div>
-            <div class="field">
-              <label>Помпа, ₽/шт</label>
-              <input
-                v-model.number="settingsForm.pumpPrice"
-                type="number"
-                min="0"
-                class="inp"
-                :disabled="!isAdmin"
-              />
-            </div>
-            <div class="field">
-              <label>Время на точку, мин</label>
-              <input
-                v-model.number="settingsForm.serviceMin"
-                type="number"
-                class="inp"
-              />
-            </div>
-            <div class="field">
-              <label>Радиус группировки, м</label>
-              <input
-                v-model.number="settingsForm.groupRadius"
-                type="number"
-                class="inp"
-              />
-            </div>
-          </div>
+          </h3>
           <p class="hint">
-            Тарифы применяются к новым заказам; индивидуальная цена адреса
-            хранится в карточке адреса. Цены залога и помпы меняет только
-            администратор.
+            Выберите основной адрес — остальные станут его синонимами. Все
+            заказы, телефоны и история объединятся в одной карточке.
           </p>
-        </section>
-
-        <section class="set-card">
-          <h3>Карты и переходный период</h3>
-          <div class="field">
-            <label>Ключ Geoapify (пусто — OpenStreetMap/Nominatim)</label>
-            <input
-              v-model="settingsForm.geoapifyKey"
-              class="inp"
-              placeholder="API-ключ Geoapify"
-            />
-          </div>
-          <div class="field" style="margin-top: 10px">
+          <div class="merge-list">
             <label
-              >Адрес скрипта дублирования в Google Таблицу (пусто —
-              выключено)</label
+              v-for="a in mergeCandidates"
+              :key="a.id"
+              class="merge-item"
+              :class="{ on: mergeForm.primaryId === a.id }"
             >
-            <input
-              v-model="settingsForm.bridgeUrl"
-              class="inp"
-              placeholder="https://script.google.com/macros/s/…/exec"
-            />
-          </div>
-        </section>
-
-        <section class="set-card wide">
-          <h3>
-            Нерабочие дни
-            <span class="h-sub">— праздники, когда служба отдыхает</span>
-          </h3>
-          <p class="hint">
-            Воскресенья — выходные всегда. Добавьте праздничные даты: они
-            исчезнут из ленты дат, а активные заказы на них перенесутся на
-            ближайший рабочий день. Убрать дату можно и правым кликом по ней в
-            нижней ленте.
-          </p>
-          <div v-if="holidays.length" class="places-row places-list">
-            <span v-for="d in holidays" :key="d" class="place-chip real">
-              <span class="place-text">{{ fmtDate(d) }}</span>
-              <button
-                type="button"
-                class="place-del"
-                title="Снова сделать день рабочим"
-                @click="removeHoliday(d)"
-              >
-                <svg
-                  width="11"
-                  height="11"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2.2"
-                  stroke-linecap="round"
-                >
-                  <path d="M6 6l12 12M18 6 6 18" />
-                </svg>
-              </button>
-            </span>
-          </div>
-          <div v-else class="places-empty">Праздничных нерабочих дней нет</div>
-          <div class="pump-add-row">
-            <input
-              v-model="holidayInput"
-              type="date"
-              class="inp holiday-date-inp"
-            />
-            <button type="button" class="btn primary" @click="addHoliday">
-              Убрать дату
-            </button>
-          </div>
-        </section>
-
-        <section class="set-card wide">
-          <h3>
-            Оформление
-            <span class="h-sub">— тема интерфейса на этом компьютере</span>
-          </h3>
-          <div class="theme-choice">
-            <button
-              type="button"
-              class="theme-opt"
-              :class="{ on: !darkTheme }"
-              @click="darkTheme = false"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-              >
-                <circle cx="12" cy="12" r="4" />
-                <path
-                  d="M12 2.5v2.2M12 19.3v2.2M4.3 4.3l1.6 1.6M18.1 18.1l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.3 19.7l1.6-1.6M18.1 5.9l1.6-1.6"
-                />
-              </svg>
-              Светлая
-            </button>
-            <button
-              type="button"
-              class="theme-opt"
-              :class="{ on: darkTheme }"
-              @click="darkTheme = true"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z" />
-              </svg>
-              Тёмная
-            </button>
-          </div>
-          <p class="hint">Применяется сразу и запоминается на этом ПК.</p>
-          <div class="field" style="margin-top: 12px">
-            <label>Цвет темы (акцент)</label>
-            <div class="accent-grid">
-              <button
-                v-for="a in accentThemes"
-                :key="a.id"
-                type="button"
-                class="accent-opt"
-                :class="{ on: accentId === a.id }"
-                :title="a.name"
-                @click="accentId = a.id"
-              >
-                <span class="accent-dot" :style="{ background: a.color }">
-                  <svg
-                    v-if="accentId === a.id"
-                    width="11"
-                    height="11"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="3"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path d="m5 12.5 4.5 4.5L19 7.5" />
-                  </svg>
-                </span>
-                {{ a.name }}
-              </button>
-            </div>
-          </div>
-          <p class="hint">
-            Выберите один из 10 цветов — кнопки, вкладки, подсветка и карточки
-            перекрасятся сразу; выбор запоминается на этом ПК.
-          </p>
-        </section>
-      </div>
-      <div class="settings-actions">
-        <button class="btn primary" @click="saveSettings">
-          Сохранить настройки
-        </button>
-      </div>
-    </main>
-
-    <footer
-      ref="bottomBar"
-      class="bottombar"
-      :class="{ 'drag-over-days': !!dragId }"
-    >
-      <span v-if="dragId" class="drop-days-hint">
-        Отпустите на дату, чтобы перенести
-        {{ dragCount > 1 ? dragCount + " заказов" : "заказ" }}
-      </span>
-      <div class="daytabs">
-        <button
-          v-for="d in dateTabs"
-          :key="d"
-          class="daytab"
-          :class="{
-            active: d === activeDate,
-            today: d === todayDate,
-            overday: overDay === d,
-          }"
-          :title="
-            dragId
-              ? 'Перенести на ' + fmtDate(d)
-              : 'Правый клик — убрать дату из рабочих'
-          "
-          @click="
-            activeDate = d;
-            cashDate = d;
-          "
-          @contextmenu.prevent="removeWorkDate(d)"
-          @dragover.prevent="onDayTabDragOver(d)"
-          @dragleave="onDayTabDragLeave(d)"
-          @drop.prevent.stop="onDropOnDay(d)"
-        >
-          {{ shortDate(d) }}
-        </button>
-      </div>
-    </footer>
-
-    <!-- ===== Move to another day modal ===== -->
-    <div
-      v-if="moveDayModal"
-      class="modal-bg"
-      @click.self="moveDayModal = false"
-    >
-      <div class="modal narrow">
-        <h3>
-          Перенести на другой день
-          <button class="x" @click="moveDayModal = false">
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            >
-              <path d="M6 6l12 12M18 6 6 18" />
-            </svg>
-          </button>
-        </h3>
-        <p class="hint">
-          Выбрано заказов: {{ selectedCount }}. Заказы переедут на выбранный
-          день с сохранением курьера и состава.
-        </p>
-        <div class="move-chips">
-          <button class="btn small ghost" @click="moveDayDate = tomorrowStr()">
-            Завтра
-          </button>
-          <button class="btn small ghost" @click="moveDayDate = dayAfterStr()">
-            Послезавтра
-          </button>
-          <button
-            class="btn small ghost"
-            @click="moveDayDate = workdayDate(addDaysStr(activeDate, 7))"
-          >
-            Через неделю
-          </button>
-        </div>
-        <div class="field" style="margin-top: 10px">
-          <label>Дата доставки</label>
-          <input
-            v-model="moveDayDate"
-            type="date"
-            class="inp"
-            @change="normalizeMoveDayDate"
-          />
-        </div>
-        <div class="modal-foot">
-          <div class="grow"></div>
-          <button class="btn ghost" @click="moveDayModal = false">
-            Отмена
-          </button>
-          <button class="btn primary" @click="confirmMoveDay">
-            Перенести на {{ fmtDate(moveDayDate) }}
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== Auto route modal ===== -->
-    <div v-if="routeModal" class="modal-bg" @click.self="routeModal = false">
-      <div class="modal">
-        <h3>
-          Авто-маршрут на {{ shortDate(activeDate) }}
-          <button class="x" @click="routeModal = false">
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            >
-              <path d="M6 6l12 12M18 6 6 18" />
-            </svg>
-          </button>
-        </h3>
-        <div class="route-form">
-          <div class="field">
-            <label>Курьер</label>
-            <select v-model="routeForm.courierId" class="inp">
-              <option v-for="c in couriers" :key="c.id" :value="c.id">
-                {{ c.name }}
-              </option>
-            </select>
-          </div>
-          <template v-if="places.length">
-            <div class="field">
-              <label>
-                Начало рейса
-                <button
-                  type="button"
-                  class="link-btn"
-                  @click="openSettingsFromRoute"
-                >
-                  изменить адреса
-                </button>
-              </label>
-              <select v-model="routeForm.start" class="inp">
-                <option v-for="p in places" :key="p" :value="p">{{ p }}</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>
-                Конец рейса
-                <button
-                  type="button"
-                  class="link-btn"
-                  @click="routeForm.end = routeForm.start"
-                >
-                  как начало
-                </button>
-              </label>
-              <select v-model="routeForm.end" class="inp">
-                <option v-for="p in places" :key="p" :value="p">{{ p }}</option>
-              </select>
-            </div>
-          </template>
-          <div v-else class="field span3 route-noplaces">
-            <div>
-              <b>Адреса старта и финиша не заданы</b>
-              <div class="muted" style="font-size: 12px; margin-top: 2px">
-                Добавьте реальные адреса склада, гаража или базы в Настройках.
-              </div>
-            </div>
-            <button
-              type="button"
-              class="btn primary"
-              @click="openSettingsFromRoute"
-            >
-              Перейти в Настройки
-            </button>
-          </div>
-          <div class="field">
-            <label>Загрузка, бутылей</label>
-            <input
-              v-model.number="routeForm.load"
-              type="number"
-              min="1"
-              class="inp"
-            />
-          </div>
-          <div class="field">
-            <label>Выезд</label>
-            <input v-model="routeForm.startTime" type="time" class="inp" />
-          </div>
-          <div class="field">
-            <label>Город</label>
-            <input
-              v-model="routeForm.city"
-              class="inp"
-              placeholder="как в настройках"
-            />
-          </div>
-        </div>
-        <div class="row" style="margin-top: 12px">
-          <button
-            class="btn primary"
-            :disabled="routeLoading"
-            @click="callRoutePlan"
-          >
-            {{ routeLoading ? "Строю маршрут…" : "Построить маршрут" }}
-          </button>
-          <span v-if="routeLoading" class="muted" style="font-size: 12px"
-            >Геокодинг и расчёт по дорогам могут занять до минуты…</span
-          >
-        </div>
-        <div v-if="routeError" class="err" style="margin-top: 10px">
-          {{ routeError }}
-        </div>
-        <template v-if="routeResult">
-          <div v-if="routeResult.message" class="route-msg">
-            {{ routeResult.message }}
-          </div>
-          <div v-if="routeResult.totalTime" class="route-totals">
-            <span>В пути: {{ fmtDur(routeResult.totalTime) }}</span>
-            <span>Пробег: {{ fmtDist(routeResult.totalDist) }}</span>
-            <span v-if="routeResult.start"
-              >Старт: {{ routeResult.start.label || routeForm.start }}</span
-            >
-          </div>
-          <table v-if="routeResult.rows?.length" class="grid route-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Адрес</th>
-                <th>Бут.</th>
-                <th>Прибытие</th>
-                <th>Плечо</th>
-                <th>Статус</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(r, i) in routeResult.rows" :key="i">
-                <td>
-                  <span v-if="r.status === 'ok'" class="route-no">{{
-                    routeRowNo(r, i)
-                  }}</span>
-                  <span v-else class="muted">—</span>
-                </td>
-                <td>
-                  <b>{{ r.address }}</b>
-                  <div v-if="r.isOrg" class="meta" style="margin-top: 3px">
-                    <span class="tag org">Организация</span>
-                  </div>
-                </td>
-                <td>{{ r.qty }}</td>
-                <td>{{ r.eta || "—" }}</td>
-                <td>
-                  {{
-                    r.sameVisit
-                      ? "там же"
-                      : fmtDur(r.legDuration) + " · " + fmtDist(r.legDistance)
-                  }}
-                </td>
-                <td>
-                  <span v-if="r.status === 'ok'" class="pill ok"
-                    >в маршруте</span
-                  >
-                  <span v-else class="pill warn">уточнить: {{ r.note }}</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <div v-if="routeResult.remaining?.length" class="route-remaining">
-            Осталось на следующий рейс: {{ routeResult.remaining.length }} адр.
-            — {{ remainingBottles(routeResult.remaining) }} бут.
-          </div>
-        </template>
-        <div class="modal-foot">
-          <div class="grow"></div>
-          <button class="btn ghost" @click="routeModal = false">Закрыть</button>
-          <button
-            class="btn primary"
-            :disabled="
-              !routeResult ||
-              !(routeResult.rows || []).some(
-                (r: any) => r.id && r.status === 'ok',
-              )
-            "
-            @click="applyRouteOrder"
-          >
-            Применить порядок
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== Staff modal ===== -->
-    <div v-if="staffModal" class="modal-bg" @click.self="staffModal = false">
-      <div class="modal narrow">
-        <h3>
-          {{ staffEditing ? "Сотрудник" : "Новый сотрудник" }}
-          <button class="x" @click="staffModal = false">
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            >
-              <path d="M6 6l12 12M18 6 6 18" />
-            </svg>
-          </button>
-        </h3>
-        <div class="form-grid one">
-          <div class="field">
-            <label>Имя (как будет вводить в приложении)</label>
-            <input
-              v-model="staffForm.name"
-              class="inp"
-              placeholder="Сергей Петрович"
-            />
-          </div>
-          <div class="field">
-            <label>Роли</label>
-            <div class="roles">
-              <label
-                v-for="(lbl, role) in {
-                  dispatcher: 'Диспетчер',
-                  courier: 'Курьер',
-                  helper: 'Помощник (грузчик)',
-                }"
-                :key="role"
-                class="chk"
-              >
-                <input
-                  type="checkbox"
-                  :checked="staffForm.roles.includes(role)"
-                  @change="toggleStaffRole(role)"
-                />
-                {{ lbl }}
-              </label>
-            </div>
-          </div>
-          <div class="field">
-            <label>Ставка за бутыль, ₽</label>
-            <input
-              v-model.number="staffForm.ratePerBottle"
-              type="number"
-              class="inp"
-            />
-          </div>
-          <label class="chk">
-            <input v-model="staffForm.showPhone" type="checkbox" /> Видит
-            телефон клиента
-          </label>
-          <label v-if="staffForm.roles.includes('courier')" class="chk">
-            <input v-model="staffForm.showKanban" type="checkbox" />
-            Показывать столбик в канбане
-          </label>
-          <div v-if="staffForm.roles.includes('helper')" class="field">
-            <label>Помощник привязан к курьеру</label>
-            <select v-model="staffForm.courierId" class="inp">
-              <option value="">—</option>
-              <option
-                v-for="c in couriers.filter((x: any) => x.id !== staffForm.id)"
-                :key="c.id"
-                :value="c.id"
-              >
-                {{ c.name }}
-              </option>
-            </select>
-          </div>
-        </div>
-        <div class="modal-foot">
-          <div class="grow"></div>
-          <button class="btn ghost" @click="staffModal = false">Отмена</button>
-          <button class="btn primary" @click="saveStaff">Сохранить</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== Order modal ===== -->
-    <div v-if="orderModal" class="modal-bg" @click.self="orderModal = false">
-      <div class="modal">
-        <h3>
-          {{ isNewOrder ? "Новый заказ" : "Заказ" }}
-          <button class="x" @click="orderModal = false">
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            >
-              <path d="M6 6l12 12M18 6 6 18" />
-            </svg>
-          </button>
-        </h3>
-        <div class="form-grid">
-          <div class="form-section">Куда и когда</div>
-          <div class="field span2">
-            <label>Адрес</label>
-            <input
-              :value="addressSuggest || orderForm.addressText"
-              class="inp"
-              @focus="showAddrList = true"
-              @input="onAddressInput(($event.target as HTMLInputElement).value)"
-              placeholder="Начните вводить адрес или синоним…"
-            />
-            <div v-if="showAddrList && addressOptions.length" class="suggest">
-              <div
-                v-for="a in addressOptions"
-                :key="a.id"
-                class="suggest-row"
-                @mousedown.prevent="chooseAddress(a)"
-              >
-                <b>{{ a.canonical }}</b
-                ><small
-                  >{{ districtName(a.districtId) }} · {{ addressPriceText(a)
-                  }}<template v-if="a.phones?.length">
-                    · {{ a.phones[0] }}</template
+              <input
+                v-model="mergeForm.primaryId"
+                type="radio"
+                :value="a.id"
+                @change="onMergePrimaryChange"
+              />
+              <span>
+                <b>{{ a.canonical }}</b>
+                <small
+                  >{{ districtName(a.districtId) || "—" }} ·
+                  {{ addressPriceText(a) }}
+                  <template v-if="(a.phones || []).length">
+                    · {{ a.phones.join(", ") }}</template
                   ></small
                 >
-              </div>
-            </div>
-          </div>
-          <div class="field">
-            <label>
-              Район
-              <span class="muted" style="font-weight: 500"
-                >— изменится и в базе адреса</span
-              >
+              </span>
             </label>
-            <select
-              v-model="orderForm.district"
-              class="inp"
-              @change="onOrderDistrictChange"
-            >
-              <option value="">—</option>
-              <option v-for="d in districts" :key="d.id" :value="d.name">
-                {{ d.name }}
-              </option>
-              <option value="__new__">＋ Новый район…</option>
-            </select>
-            <div v-if="newDistrictMode" class="new-district-row">
+          </div>
+          <div class="form-grid one" style="margin-top: 12px">
+            <div class="field">
+              <label>Правильный (канонический) адрес</label>
               <input
-                v-model="newDistrictName"
+                v-model="mergeForm.canonical"
                 class="inp"
-                placeholder="Название нового района"
-                @keyup.enter="addOrderDistrict"
-                @keydown.esc="cancelOrderDistrict"
+                placeholder="ул. Розы 77-48"
               />
-              <button
-                type="button"
-                class="btn small primary"
-                @click="addOrderDistrict"
-              >
-                ОК
-              </button>
-              <button
-                type="button"
-                class="btn small ghost"
-                @click="cancelOrderDistrict"
-              >
-                Отмена
-              </button>
+            </div>
+            <div class="field">
+              <label>Район</label>
+              <select v-model="mergeForm.districtId" class="inp">
+                <option value="">—</option>
+                <option v-for="d in districts" :key="d.id" :value="d.id">
+                  {{ d.name }}
+                </option>
+              </select>
             </div>
           </div>
-          <div class="field">
-            <label>Телефон</label>
-            <input v-model="orderForm.phone" class="inp" />
-          </div>
-          <div class="field">
-            <label>День доставки</label>
-            <input
-              v-model="orderForm.deliveryDate"
-              type="date"
-              class="inp"
-              @change="normalizeOrderDate"
-            />
-          </div>
-          <div class="field">
-            <label>Курьер</label>
-            <select v-model="orderForm.courierId" class="inp">
-              <option value="">— не назначен</option>
-              <option v-for="c in couriers" :key="c.id" :value="c.id">
-                {{ c.name }}
-              </option>
-            </select>
-          </div>
-          <label class="chk span2">
-            <input v-model="orderForm.isOrg" type="checkbox" /> Организация
-          </label>
-
-          <div class="form-section">Состав заказа</div>
-          <div class="field span2">
-            <label>Количество воды</label>
-            <div ref="bottleButtonsRow" class="qbtns qbtns-fill">
-              <button
-                v-for="n in bottleButtons"
-                :key="n"
-                class="qb"
-                :class="{ on: Number(orderForm.bottles) === n }"
-                @click="
-                  orderForm.bottles = n;
-                  recalcPrice();
-                "
-              >
-                {{ n }}
-              </button>
-            </div>
-          </div>
-          <div class="field span2">
-            <label>Другое количество</label>
-            <div class="qty-extra-row">
-              <input
-                v-model.number="orderForm.bottles"
-                type="number"
-                min="0"
-                class="inp qty-extra-inp"
-                @input="recalcPrice"
-              />
-              <label class="chk">
-                <input
-                  type="checkbox"
-                  :checked="orderForm.kind === 'exchange'"
-                  @change="onExchangeToggle"
-                />
-                Обмен
-              </label>
-            </div>
-          </div>
-          <div class="field">
-            <label
-              >Залоги
-              <span class="muted">({{ depositAmount() }} ₽/бут)</span></label
-            >
-            <input
-              v-model.number="orderForm.depositBottles"
-              type="number"
-              min="0"
-              class="inp"
-              @input="recalcPrice"
-            />
-          </div>
-          <div class="field">
-            <label
-              >Помпы <span class="muted">({{ pumpAmount() }} ₽/шт)</span></label
-            >
-            <input
-              v-model.number="orderForm.pumpQty"
-              type="number"
-              min="0"
-              class="inp"
-              @input="recalcPrice"
-            />
-          </div>
-          <div class="field">
-            <label>Оплата</label>
-            <select v-model="orderForm.payment" class="inp">
-              <option value="cash">Наличные</option>
-              <option value="cashless">Безнал</option>
-              <option value="terminal">Терминал</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>Цена, ₽</label>
-            <input
-              v-model.number="orderForm.priceTotal"
-              type="number"
-              class="inp"
-            />
-          </div>
-          <div class="field">
-            <label>Цена за бутыль (пусто = тариф)</label>
-            <input
-              v-model="orderForm.pricePerBottle"
-              type="number"
-              class="inp"
-              placeholder="тариф"
-            />
-          </div>
-
-          <div class="form-section">Примечание</div>
-          <div class="field span2">
-            <label>Как найти и что учесть</label>
-            <input
-              v-model="orderForm.note"
-              class="inp"
-              placeholder="подъезд, этаж, кабинет, у дежурного…"
-            />
+          <div class="modal-foot">
+            <div class="grow"></div>
+            <button class="btn ghost" @click="mergeModal = false">
+              Отмена
+            </button>
+            <button class="btn primary" @click="confirmMerge">
+              Объединить в один адрес
+            </button>
           </div>
         </div>
-        <div v-if="!isNewOrder" class="move-row">
-          <span class="move-label">Перенести на день:</span>
-          <button
-            class="btn small ghost"
-            @click="moveCurrentOrderTo(tomorrowStr())"
-          >
-            Завтра
-          </button>
-          <button
-            class="btn small ghost"
-            @click="moveCurrentOrderTo(dayAfterStr())"
-          >
-            Послезавтра
-          </button>
-          <input
-            v-model="moveDate"
-            type="date"
-            class="inp move-date"
-            @change="normalizeMoveDate"
-          />
-          <button
-            class="btn small primary"
-            @click="moveCurrentOrderTo(moveDate)"
-          >
-            Перенести
-          </button>
+      </div>
+
+      <transition name="toast">
+        <div v-if="toast" class="toast">{{ toast }}</div>
+      </transition>
+
+      <!-- ===== Своё окно подтверждения/предупреждения ===== -->
+      <div
+        v-if="uiDialog.open"
+        class="ui-dialog-bg"
+        @click.self="closeUiDialog(!!uiDialog.alertOnly)"
+      >
+        <div
+          class="ui-dialog"
+          :class="{ danger: uiDialog.danger }"
+          role="alertdialog"
+          aria-modal="true"
+        >
+          <div class="ui-dialog-icon" aria-hidden="true">
+            <svg
+              v-if="uiDialog.danger"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 3.5 22 20H2L12 3.5Z" />
+              <path d="M12 9.5v5" />
+              <circle
+                cx="12"
+                cy="16.8"
+                r=".7"
+                fill="currentColor"
+                stroke="none"
+              />
+            </svg>
+            <svg
+              v-else-if="uiDialog.alertOnly"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 11v5" />
+              <circle
+                cx="12"
+                cy="7.7"
+                r=".7"
+                fill="currentColor"
+                stroke="none"
+              />
+            </svg>
+            <svg
+              v-else
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="m8 12.5 2.7 2.7L16 9.5" />
+            </svg>
+          </div>
+          <div class="ui-dialog-body">
+            <h4>{{ uiDialog.title }}</h4>
+            <p>{{ uiDialog.message }}</p>
+          </div>
+          <div class="ui-dialog-actions">
+            <button
+              v-if="!uiDialog.alertOnly"
+              type="button"
+              class="btn ghost"
+              @click="closeUiDialog(false)"
+            >
+              {{ uiDialog.cancelLabel }}
+            </button>
+            <button
+              ref="uiDialogBtn"
+              type="button"
+              class="btn"
+              :class="uiDialog.danger ? 'danger-solid' : 'primary'"
+              @click="closeUiDialog(true)"
+            >
+              {{ uiDialog.confirmLabel }}
+            </button>
+          </div>
         </div>
-        <div class="modal-foot">
-          <button
-            v-if="!isNewOrder"
-            class="btn ghost danger"
-            @click="cancelOrder"
+      </div>
+
+      <!-- ===== Контекстное меню карточки ===== -->
+      <div
+        v-if="ctxMenu && ctxOrder"
+        class="ctx-backdrop"
+        @click="closeCardMenu"
+        @contextmenu.prevent="closeCardMenu"
+      ></div>
+      <div
+        v-if="ctxMenu && ctxOrder"
+        class="ctx-menu"
+        :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
+        @click.stop
+        @contextmenu.prevent
+      >
+        <div class="ctx-title" :title="ctxOrder.addressText">
+          {{ ctxOrder.addressText }}
+        </div>
+        <button class="ctx-item" @click="ctxOpen(ctxOrder)">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
           >
-            Отменить заказ
+            <path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3Z" />
+            <path d="m14 7 3 3" />
+          </svg>
+          Редактировать
+        </button>
+        <button class="ctx-item" @click="ctxNewOrder(ctxOrder)">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Новый заказ на этот адрес
+        </button>
+        <template v-if="isMovable(ctxOrder)">
+          <div class="ctx-sep"></div>
+          <div class="ctx-label">Переместить</div>
+          <button
+            v-for="c in couriers.filter(
+              (x: any) => x.id !== ctxOrder!.courierId,
+            )"
+            :key="c.id"
+            class="ctx-item"
+            @click="ctxMoveTo(ctxOrder, c.id)"
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M5 12h14M13 6l6 6-6 6" />
+            </svg>
+            К {{ c.name }}
           </button>
           <button
-            v-if="!isNewOrder"
-            class="btn ghost danger"
-            @click="deleteCurrentOrder"
+            v-if="ctxOrder.courierId"
+            class="ctx-item"
+            @click="ctxMoveTo(ctxOrder, 'pool')"
           >
-            Удалить заказ
-          </button>
-          <button
-            v-if="!isNewOrder && orderForm.status === 'delivered'"
-            class="btn ghost"
-            @click="returnCurrentToWork"
-          >
-            Вернуть в неотвезённые
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M19 12H5M11 6l-6 6 6 6" />
+            </svg>
+            В «Адреса»
           </button>
           <button
             v-if="
-              !isNewOrder &&
-              orderForm.status !== 'delivered' &&
-              orderForm.status !== 'cancelled'
+              ctxOrder.courierId &&
+              (ctxOrder.status === 'assigned' || ctxOrder.status === 'new')
             "
-            class="btn ghost"
-            @click="markCurrentDelivered"
+            class="ctx-item"
+            @click="ctxSend(ctxOrder)"
           >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M22 2 11 13" />
+              <path d="M22 2 15 22l-4-9-9-4 20-7Z" />
+            </svg>
+            Отправить курьеру
+          </button>
+          <div class="ctx-sep"></div>
+          <button class="ctx-item" @click="ctxToggleSelect(ctxOrder)">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="4" y="4" width="16" height="16" rx="3" />
+              <path d="m8.5 12 2.5 2.5 4.5-5" />
+            </svg>
+            {{
+              selectedOrderIds.includes(ctxOrder.id)
+                ? "Снять выделение"
+                : "Выделить"
+            }}
+          </button>
+          <button
+            v-if="orderDistrict(ctxOrder)"
+            class="ctx-item"
+            @click="ctxSelectDistrict(ctxOrder)"
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 21s7-5.3 7-11a7 7 0 1 0-14 0c0 5.7 7 11 7 11Z" />
+              <circle cx="12" cy="10" r="2.5" />
+            </svg>
+            Выделить все с районом «{{ orderDistrict(ctxOrder) }}»
+          </button>
+          <button
+            v-if="ctxOrder.status !== 'delivered'"
+            class="ctx-item"
+            @click="ctxDeliver(ctxOrder)"
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="m8 12.5 2.7 2.7L16 9.5" />
+            </svg>
             Отметить доставленным
           </button>
-          <div class="grow"></div>
-          <button class="btn ghost" @click="orderModal = false">Закрыть</button>
-          <button class="btn primary" @click="saveOrder">Сохранить</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== Merge addresses modal ===== -->
-    <div v-if="mergeModal" class="modal-bg" @click.self="mergeModal = false">
-      <div class="modal narrow">
-        <h3>
-          Объединить адреса ({{ mergeCandidates.length }})
-          <button class="x" @click="mergeModal = false">
+        </template>
+        <template v-if="ctxOrder.status !== 'cancelled'">
+          <div class="ctx-sep"></div>
+          <button class="ctx-item" @click="ctxMoveDay(ctxOrder)">
             <svg
               width="14"
               height="14"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              stroke-width="2"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="3" y="5" width="18" height="16" rx="2" />
+              <path d="M8 3v4M16 3v4M3 10h18" />
+            </svg>
+            Перенести на другой день…
+          </button>
+        </template>
+        <template v-if="ctxOrder.status === 'delivered'">
+          <div class="ctx-sep"></div>
+          <button class="ctx-item" @click="ctxReturn(ctxOrder)">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M9 14 4 9l5-5" />
+              <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+            </svg>
+            Вернуть в неотвезённые
+          </button>
+        </template>
+        <template v-if="isSelectable(ctxOrder)">
+          <div class="ctx-sep"></div>
+          <button class="ctx-item danger" @click="ctxCancel(ctxOrder)">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
               stroke-linecap="round"
             >
               <path d="M6 6l12 12M18 6 6 18" />
             </svg>
+            Отменить заказ
           </button>
-        </h3>
-        <p class="hint">
-          Выберите основной адрес — остальные станут его синонимами. Все заказы,
-          телефоны и история объединятся в одной карточке.
-        </p>
-        <div class="merge-list">
-          <label
-            v-for="a in mergeCandidates"
-            :key="a.id"
-            class="merge-item"
-            :class="{ on: mergeForm.primaryId === a.id }"
+        </template>
+        <div class="ctx-sep"></div>
+        <button class="ctx-item danger" @click="ctxDelete(ctxOrder)">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
           >
-            <input
-              v-model="mergeForm.primaryId"
-              type="radio"
-              :value="a.id"
-              @change="onMergePrimaryChange"
-            />
-            <span>
-              <b>{{ a.canonical }}</b>
-              <small
-                >{{ districtName(a.districtId) || "—" }} ·
-                {{ addressPriceText(a) }}
-                <template v-if="(a.phones || []).length">
-                  · {{ a.phones.join(", ") }}</template
-                ></small
+            <path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13" />
+          </svg>
+          Удалить заказ
+        </button>
+      </div>
+
+      <!-- ===== Address modal ===== -->
+      <div v-if="addrModal" class="modal-bg" @click.self="addrModal = false">
+        <div class="modal narrow">
+          <h3>
+            {{ addrForm.id ? "Карточка адреса" : "Новый адрес" }}
+            <button class="x" @click="addrModal = false">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
               >
-            </span>
-          </label>
-        </div>
-        <div class="form-grid one" style="margin-top: 12px">
-          <div class="field">
-            <label>Правильный (канонический) адрес</label>
-            <input
-              v-model="mergeForm.canonical"
-              class="inp"
-              placeholder="ул. Розы 77-48"
-            />
-          </div>
-          <div class="field">
-            <label>Район</label>
-            <select v-model="mergeForm.districtId" class="inp">
-              <option value="">—</option>
-              <option v-for="d in districts" :key="d.id" :value="d.id">
-                {{ d.name }}
-              </option>
-            </select>
-          </div>
-        </div>
-        <div class="modal-foot">
-          <div class="grow"></div>
-          <button class="btn ghost" @click="mergeModal = false">Отмена</button>
-          <button class="btn primary" @click="confirmMerge">
-            Объединить в один адрес
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <transition name="toast">
-      <div v-if="toast" class="toast">{{ toast }}</div>
-    </transition>
-
-    <!-- ===== Своё окно подтверждения/предупреждения ===== -->
-    <div
-      v-if="uiDialog.open"
-      class="ui-dialog-bg"
-      @click.self="closeUiDialog(!!uiDialog.alertOnly)"
-    >
-      <div
-        class="ui-dialog"
-        :class="{ danger: uiDialog.danger }"
-        role="alertdialog"
-        aria-modal="true"
-      >
-        <div class="ui-dialog-icon" aria-hidden="true">
-          <svg
-            v-if="uiDialog.danger"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.9"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M12 3.5 22 20H2L12 3.5Z" />
-            <path d="M12 9.5v5" />
-            <circle
-              cx="12"
-              cy="16.8"
-              r=".7"
-              fill="currentColor"
-              stroke="none"
-            />
-          </svg>
-          <svg
-            v-else-if="uiDialog.alertOnly"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.9"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 11v5" />
-            <circle cx="12" cy="7.7" r=".7" fill="currentColor" stroke="none" />
-          </svg>
-          <svg
-            v-else
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.9"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <circle cx="12" cy="12" r="9" />
-            <path d="m8 12.5 2.7 2.7L16 9.5" />
-          </svg>
-        </div>
-        <div class="ui-dialog-body">
-          <h4>{{ uiDialog.title }}</h4>
-          <p>{{ uiDialog.message }}</p>
-        </div>
-        <div class="ui-dialog-actions">
-          <button
-            v-if="!uiDialog.alertOnly"
-            type="button"
-            class="btn ghost"
-            @click="closeUiDialog(false)"
-          >
-            {{ uiDialog.cancelLabel }}
-          </button>
-          <button
-            ref="uiDialogBtn"
-            type="button"
-            class="btn"
-            :class="uiDialog.danger ? 'danger-solid' : 'primary'"
-            @click="closeUiDialog(true)"
-          >
-            {{ uiDialog.confirmLabel }}
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== Контекстное меню карточки ===== -->
-    <div
-      v-if="ctxMenu && ctxOrder"
-      class="ctx-backdrop"
-      @click="closeCardMenu"
-      @contextmenu.prevent="closeCardMenu"
-    ></div>
-    <div
-      v-if="ctxMenu && ctxOrder"
-      class="ctx-menu"
-      :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
-      @click.stop
-      @contextmenu.prevent
-    >
-      <div class="ctx-title" :title="ctxOrder.addressText">
-        {{ ctxOrder.addressText }}
-      </div>
-      <button class="ctx-item" @click="ctxOpen(ctxOrder)">
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3Z" />
-          <path d="m14 7 3 3" />
-        </svg>
-        Редактировать
-      </button>
-      <button class="ctx-item" @click="ctxNewOrder(ctxOrder)">
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M12 5v14M5 12h14" />
-        </svg>
-        Новый заказ на этот адрес
-      </button>
-      <template v-if="isMovable(ctxOrder)">
-        <div class="ctx-sep"></div>
-        <div class="ctx-label">Переместить</div>
-        <button
-          v-for="c in couriers.filter((x: any) => x.id !== ctxOrder!.courierId)"
-          :key="c.id"
-          class="ctx-item"
-          @click="ctxMoveTo(ctxOrder, c.id)"
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M5 12h14M13 6l6 6-6 6" />
-          </svg>
-          К {{ c.name }}
-        </button>
-        <button
-          v-if="ctxOrder.courierId"
-          class="ctx-item"
-          @click="ctxMoveTo(ctxOrder, 'pool')"
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M19 12H5M11 6l-6 6 6 6" />
-          </svg>
-          В «Адреса»
-        </button>
-        <button
-          v-if="
-            ctxOrder.courierId &&
-            (ctxOrder.status === 'assigned' || ctxOrder.status === 'new')
-          "
-          class="ctx-item"
-          @click="ctxSend(ctxOrder)"
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M22 2 11 13" />
-            <path d="M22 2 15 22l-4-9-9-4 20-7Z" />
-          </svg>
-          Отправить курьеру
-        </button>
-        <div class="ctx-sep"></div>
-        <button class="ctx-item" @click="ctxToggleSelect(ctxOrder)">
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <rect x="4" y="4" width="16" height="16" rx="3" />
-            <path d="m8.5 12 2.5 2.5 4.5-5" />
-          </svg>
-          {{
-            selectedOrderIds.includes(ctxOrder.id)
-              ? "Снять выделение"
-              : "Выделить"
-          }}
-        </button>
-        <button
-          v-if="orderDistrict(ctxOrder)"
-          class="ctx-item"
-          @click="ctxSelectDistrict(ctxOrder)"
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M12 21s7-5.3 7-11a7 7 0 1 0-14 0c0 5.7 7 11 7 11Z" />
-            <circle cx="12" cy="10" r="2.5" />
-          </svg>
-          Выделить все с районом «{{ orderDistrict(ctxOrder) }}»
-        </button>
-        <button
-          v-if="ctxOrder.status !== 'delivered'"
-          class="ctx-item"
-          @click="ctxDeliver(ctxOrder)"
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <circle cx="12" cy="12" r="9" />
-            <path d="m8 12.5 2.7 2.7L16 9.5" />
-          </svg>
-          Отметить доставленным
-        </button>
-      </template>
-      <template v-if="ctxOrder.status !== 'cancelled'">
-        <div class="ctx-sep"></div>
-        <button class="ctx-item" @click="ctxMoveDay(ctxOrder)">
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <rect x="3" y="5" width="18" height="16" rx="2" />
-            <path d="M8 3v4M16 3v4M3 10h18" />
-          </svg>
-          Перенести на другой день…
-        </button>
-      </template>
-      <template v-if="ctxOrder.status === 'delivered'">
-        <div class="ctx-sep"></div>
-        <button class="ctx-item" @click="ctxReturn(ctxOrder)">
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M9 14 4 9l5-5" />
-            <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
-          </svg>
-          Вернуть в неотвезённые
-        </button>
-      </template>
-      <template v-if="isSelectable(ctxOrder)">
-        <div class="ctx-sep"></div>
-        <button class="ctx-item danger" @click="ctxCancel(ctxOrder)">
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-          >
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
-          Отменить заказ
-        </button>
-      </template>
-      <div class="ctx-sep"></div>
-      <button class="ctx-item danger" @click="ctxDelete(ctxOrder)">
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13" />
-        </svg>
-        Удалить заказ
-      </button>
-    </div>
-
-    <!-- ===== Address modal ===== -->
-    <div v-if="addrModal" class="modal-bg" @click.self="addrModal = false">
-      <div class="modal narrow">
-        <h3>
-          {{ addrForm.id ? "Карточка адреса" : "Новый адрес" }}
-          <button class="x" @click="addrModal = false">
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            </button>
+          </h3>
+          <div class="form-grid one">
+            <div class="field">
+              <label>Канонический адрес</label
+              ><input v-model="addrForm.canonical" class="inp" />
+            </div>
+            <div class="field">
+              <label>Район</label>
+              <select v-model="addrForm.districtId" class="inp">
+                <option value="">—</option>
+                <option v-for="d in districts" :key="d.id" :value="d.id">
+                  {{ d.name }}
+                </option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Индивидуальная цена ₽/бут (пусто = обычный тариф)</label
+              ><input
+                v-model="addrForm.pricePerBottle"
+                type="number"
+                class="inp"
+                placeholder="обычный тариф"
+              />
+            </div>
+            <div class="field">
+              <label>Телефоны (через запятую)</label
+              ><input v-model="addrForm.phones" class="inp" />
+            </div>
+            <div class="field">
+              <label>Синонимы (по одному в строке)</label
+              ><textarea
+                v-model="addrForm.aliases"
+                class="inp"
+                rows="3"
+              ></textarea>
+            </div>
+            <div class="field">
+              <label>Примечания</label
+              ><input v-model="addrForm.notes" class="inp" />
+            </div>
+            <label class="chk"
+              ><input v-model="addrForm.isOrg" type="checkbox" />
+              Организация</label
             >
-              <path d="M6 6l12 12M18 6 6 18" />
-            </svg>
-          </button>
-        </h3>
-        <div class="form-grid one">
-          <div class="field">
-            <label>Канонический адрес</label
-            ><input v-model="addrForm.canonical" class="inp" />
+            <label class="chk"
+              ><input v-model="addrForm.isPermanent" type="checkbox" />
+              Постоянный</label
+            >
           </div>
-          <div class="field">
-            <label>Район</label>
-            <select v-model="addrForm.districtId" class="inp">
-              <option value="">—</option>
-              <option v-for="d in districts" :key="d.id" :value="d.id">
-                {{ d.name }}
-              </option>
-            </select>
+          <div class="modal-foot">
+            <div class="grow"></div>
+            <button class="btn ghost" @click="addrModal = false">
+              Закрыть
+            </button>
+            <button class="btn primary" @click="saveAddress">Сохранить</button>
           </div>
-          <div class="field">
-            <label>Индивидуальная цена ₽/бут (пусто = обычный тариф)</label
-            ><input
-              v-model="addrForm.pricePerBottle"
-              type="number"
-              class="inp"
-              placeholder="обычный тариф"
-            />
-          </div>
-          <div class="field">
-            <label>Телефоны (через запятую)</label
-            ><input v-model="addrForm.phones" class="inp" />
-          </div>
-          <div class="field">
-            <label>Синонимы (по одному в строке)</label
-            ><textarea
-              v-model="addrForm.aliases"
-              class="inp"
-              rows="3"
-            ></textarea>
-          </div>
-          <div class="field">
-            <label>Примечания</label
-            ><input v-model="addrForm.notes" class="inp" />
-          </div>
-          <label class="chk"
-            ><input v-model="addrForm.isOrg" type="checkbox" />
-            Организация</label
-          >
-          <label class="chk"
-            ><input v-model="addrForm.isPermanent" type="checkbox" />
-            Постоянный</label
-          >
-        </div>
-        <div class="modal-foot">
-          <div class="grow"></div>
-          <button class="btn ghost" @click="addrModal = false">Закрыть</button>
-          <button class="btn primary" @click="saveAddress">Сохранить</button>
         </div>
       </div>
     </div>
