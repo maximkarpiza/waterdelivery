@@ -22,3 +22,10 @@ wd-routing = { path = "../../../crates/routing" }
 wd-model = { path = "../../../crates/model" }
 wd-domain = { path = "../../../crates/domain" }
 wd-sync = { path = "../../../crates/sync" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"

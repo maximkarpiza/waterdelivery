@@ -2586,16 +2586,30 @@ function staffCourierName(u: AnyObj) {
   return users.value.find((x: AnyObj) => x.id === u.courierId)?.name || "—";
 }
 
-// ---------- Android: обновление APK и разрешения ----------
+// ---------- Обновления приложения ----------
 const isAndroid = /Android/i.test(navigator.userAgent);
 const updateInfo = ref<AnyObj | null>(null);
 const updateBusy = ref(false);
 const updateError = ref("");
+let desktopUpdate: any = null;
+
 async function checkAppUpdate() {
-  if (!isAndroid) return;
   try {
-    const res = await Svc.CheckUpdate();
-    if (res && res.available) updateInfo.value = res.info || res;
+    if (isAndroid) {
+      const res = await Svc.CheckUpdate();
+      if (res && res.available) updateInfo.value = res.info || res;
+      return;
+    }
+    const { check } = await import("@tauri-apps/plugin-updater");
+    const update = await check();
+    if (update) {
+      desktopUpdate = update;
+      updateInfo.value = {
+        desktop: true,
+        versionName: update.version,
+        notes: update.body || "",
+      };
+    }
   } catch {
     /* проверка обновлений не должна мешать работе */
   }
@@ -2605,13 +2619,19 @@ async function installUpdate() {
   updateBusy.value = true;
   updateError.value = "";
   try {
-    const res = await Svc.DownloadInstallUpdate(updateInfo.value);
-    if (res && res.ok === false)
-      updateError.value = res.error || "Не удалось скачать обновление";
-    else updateInfo.value = null;
+    if (isAndroid) {
+      const res = await Svc.DownloadInstallUpdate(updateInfo.value);
+      if (res && res.ok === false)
+        updateError.value = res.error || "Не удалось скачать обновление";
+      else updateInfo.value = null;
+    } else if (desktopUpdate) {
+      await desktopUpdate.downloadAndInstall();
+      const { relaunch } = await import("@tauri-apps/plugin-process");
+      await relaunch();
+    }
   } catch (e: any) {
     updateError.value = String(
-      e?.message || e || "Не удалось скачать обновление",
+      e?.message || e || "Не удалось установить обновление",
     );
   } finally {
     updateBusy.value = false;
@@ -2637,8 +2657,8 @@ onMounted(async () => {
     } catch {
       /* разрешения запрашиваются по возможности */
     }
-    void checkAppUpdate();
   }
+  void checkAppUpdate();
   timer = window.setInterval(async () => {
     if (waiting.value) await pollAccess();
     await refresh();

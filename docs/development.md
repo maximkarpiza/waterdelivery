@@ -57,11 +57,25 @@ cargo build -p waterdelivery-client
 .\target\debug\waterdelivery-client.exe
 ```
 
-Tauri CLI доступен через `npx tauri` в `apps/client` (установлен `@tauri-apps/cli`). Сборка установщика Windows (NSIS, с вшитой строкой БД):
-`$env:WD_CLIENT_DATABASE_URL = $env:WD_DB_URL; npx tauri build --bundles nsis` → `target\release\bundle\nsis\WaterDelivery_<версия>_x64-setup.exe`.
+Tauri CLI доступен через `npx tauri` в `apps/client` (установлен `@tauri-apps/cli`). Сборка установщика Windows (NSIS, с вшитой строкой БД и подписью обновления):
+
+```powershell
+$env:WD_CLIENT_DATABASE_URL = $env:WD_DB_URL
+$env:TAURI_SIGNING_PRIVATE_KEY = $s.updaterKeyPath
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $s.updaterPassword
+cd apps\client; npx tauri build --bundles nsis
+```
+
+→ `target\release\bundle\nsis\WaterDelivery_<версия>_x64-setup.exe` и `.exe.sig`.
+
+Ручной GitHub-релиз (Windows + `latest.json`; при необходимости `-ApkPath`):  
+`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Version 0.1.4 -Notes "Что нового"`  
+(ключи `updaterKeyPath`/`updaterPassword` и строка БД берутся из `~/.config/waterdelivery/amvera-pg.json`).
 
 Android debug APK (из `apps/client`):
 `$env:ANDROID_HOME='C:\Android\sdk'; $env:ANDROID_SDK_ROOT='C:\Android\sdk'; $env:NDK_HOME='C:\Android\sdk\ndk\27.0.12077973'; $env:JAVA_HOME='C:\Program Files\Microsoft\jdk-21.0.12.101-hotspot'; npx tauri android build --debug --apk --target aarch64` → `apps\client\src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`.
+
+Эмулятор Android (AVD `utopia_api35`): `emulator -avd utopia_api35`; установка `adb install -r <apk>`; проверка звонка `adb emu gsm call 79990001122` / `adb emu gsm cancel 79990001122`. На эмуляторе проверены звонки, автозапуск после перезагрузки и фоновая синхронизация через WorkManager/JNI.
 
 ## Бэкапы и CI
 
@@ -72,7 +86,7 @@ Android debug APK (из `apps/client`):
 
 ## Версии
 
-Версия проекта — `0.1.2`. Каждое изменение увеличивает PATCH на 1 (право пользователя); при 100 → MINOR+1, PATCH=0.
+Версия проекта — `0.1.3`. Каждое изменение увеличивает PATCH на 1 (право пользователя); при 100 → MINOR+1, PATCH=0.
 
 ## Данные
 

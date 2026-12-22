@@ -165,6 +165,7 @@ impl Client {
             .connect(&url)
             .await
             .map_err(DbError::from)?;
+        let _ = self.kv_set("dbUrlResolved", &url);
         self.pool = Some((url, pool.clone()));
         Ok(pool)
     }
@@ -873,6 +874,41 @@ async fn mark_call_processed(app: AppHandle, id: i64) -> Result<Value, String> {
     water_native::mark_call_processed(app, id).await
 }
 
+/// Фоновая синхронизация из WorkManager через JNI (без JDBC и дублирования логики).
+/// Возвращает: 1 — синхронизировано, 0 — нечего/нет доступа, -1 — ошибка сети/БД.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ru_ordercontrol_waterdelivery_sync_NativeSync_sync(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    data_dir: jni::objects::JString,
+) -> jni::sys::jint {
+    let dir: String = match env.get_string(&data_dir) {
+        Ok(s) => s.into(),
+        Err(_) => return -1,
+    };
+    let path = PathBuf::from(dir);
+    let mut client = match Client::new(&path) {
+        Ok(c) => c,
+        Err(_) => return -1,
+    };
+    if client.cfg.token.is_empty() || client.resolved_url().is_empty() {
+        return 0;
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(_) => return -1,
+    };
+    if runtime.block_on(client.sync_inner()) {
+        1
+    } else {
+        -1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -924,8 +960,12 @@ mod tests {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(water_native::init())
+    let builder = tauri::Builder::default().plugin(water_native::init());
+    #[cfg(not(target_os = "android"))]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
+    builder
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let mut client = Client::new(&data_dir).map_err(std::io::Error::other)?;

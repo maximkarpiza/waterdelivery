@@ -73,12 +73,28 @@ apps/client/
 
 ## Android-натив (Tauri Mobile)
 
-- Проект Android: `src-tauri/gen/android` (пакет `ru.ordercontrol.waterdelivery`); сборка: `npx tauri android build --debug --apk --target aarch64` → `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk` (строка подключения `wd_client` вшивается через `WD_CLIENT_DATABASE_URL`).
+- Проект Android: `src-tauri/gen/android` (пакет `ru.ordercontrol.waterdelivery`, `minSdk = 26`); сборка: `npx tauri android build --debug --apk --target aarch64` → `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk` (строка подключения `wd_client` вшивается через `WD_CLIENT_DATABASE_URL`).
 - Rust-плагин `water-native` (`src-tauri/src/water_native.rs`, `.plugin(water_native::init())`) регистрирует Kotlin `WaterNativePlugin`; из JS доступны команды `invoke`: `notify`, `notify_order`, `notify_summary`, `refresh_widgets`, `get_widget_summary`, `get_order_summary`, `check_update`, `download_install_update`, `open_install_permission`, `can_install`, `request_native_permissions`, `get_native_permissions`, `sync_calls`, `list_calls`, `mark_call_processed`.
-- Kotlin-модули (`gen/android/app/src/main/java/ru/ordercontrol/waterdelivery/`):
-  - `native/PhoneStateReceiver.kt`, `CallStore.kt`, `CallLogReader.kt`, `CallSessionStore.kt`, `PhoneNormalizer.kt`, `WorkSchedule.kt`, `ContactLookup.kt` — перехват звонков RINGING→OFFHOOK→IDLE, журнал вызовов/контакты, локальная SQLite `filesDir/call_records.db`; отвеченный звонок пишется всегда, пропущенный — в рабочее время (будни 08:00–17:00), повторный звонок склеивается с открытой записью.
-  - `native/Notifications.kt` — канал `water_orders`, уведомления о новых заказах/сводке. Rust сам вызывает `notify_order` курьеру при появлении нового `sent`-заказа и `notify_summary` диспетчеру при новых заказах после синхронизации.
-  - `native/SnapshotStore.kt`, `widget/OrdersWidgetProvider.kt`, `widget/UnprocessedWidgetProvider.kt` — два виджета (1×1 заказ и 2×2 счётчик), читают `client_state.db` (`kv.snapshot`); обновляются после синхронизации и `onResume`.
-  - `update/UpdateManager.kt` — проверка GitHub Releases (`MaxKarpyza/waterdelivery`), скачивание APK с проверкой версии, установка через FileProvider (`REQUEST_INSTALL_PACKAGES`); в интерфейсе Android при запуске выполняется проверка и показывается баннер «Доступно обновление» с кнопкой «Обновить».
-  - `request_native_permissions` запрашивает `READ_PHONE_STATE`, `READ_CALL_LOG`, `READ_CONTACTS`, `POST_NOTIFICATIONS` и др. при запуске Android-приложения.
-- Ограничения: на реальном устройстве/эмуляторе пока не проверялись вызовы, разрешения, виджеты и установка APK (нужен подключённый телефон); автозапуск фоновой синхронизации при закрытом приложении (WorkManager/foreground service) ещё не реализован — синхронизация идёт при открытом приложении и раз в 30 секунд.
+- **Постоянный фоновый захват звонков** (`native/PhoneStateReceiver.kt`, `CallStore.kt`, `CallLogReader.kt`, `CallSessionStore.kt`, `PhoneNormalizer.kt`, `WorkSchedule.kt`, `ContactLookup.kt`):
+  - RINGING→OFFHOOK→IDLE, отвеченный звонок пишется всегда, пропущенный — в рабочее время (будни 08:00–17:00), повторный звонок склеивается с открытой записью; данные в `filesDir/call_records.db`.
+  - `CallGuardService.kt` — foreground-сервис (`specialUse`, постоянное уведомление канала `water_call_guard`, `START_STICKY`, перезапуск по `AlarmManager` при `onTaskRemoved`), каждые 60 секунд добирает пропущенные звонки из журнала (`CallStore.catchUp`).
+  - `BootReceiver.kt` — автозапуск сервиса и планировщика синхронизации при `BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, `QUICKBOOT_POWERON`; после загрузки Android сервис работает без запуска приложения (первый запуск после разблокировки экрана).
+  - `MainActivity` запускает сервис/планировщик и один раз предлагает исключить приложение из оптимизации батареи (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`).
+- **Фоновая синхронизация Android** (`sync/SyncWorker.kt`): WorkManager (периодически раз в 15 минут + сразу при старте/загрузке) вызывает JNI-функцию Rust `Java_ru_ordercontrol_waterdelivery_sync_NativeSync_sync` (`lib.rs`), которая использует тот же `Client::sync_inner`: читает `client_state.db` (`config.token`, `dbUrlResolved`), шлёт outbox в `api.sync`, обновляет снимок и чистит очередь. JDBC не используется. Для работы `dbUrlResolved` сохраняется Rust-клиентом при подключении к БД.
+- Уведомления/виджеты: `native/Notifications.kt` (канал `water_orders`), `native/SnapshotStore.kt`, `widget/OrdersWidgetProvider.kt`, `widget/UnprocessedWidgetProvider.kt` (виджеты читают `client_state.db` → `kv.snapshot`). Rust вызывает `notify_order` курьеру при новом `sent`-заказе и `notify_summary` диспетчеру при новых заказах после синхронизации.
+- Автообновление Android: `update/UpdateManager.kt` проверяет GitHub Releases (`MaxKarpyza/waterdelivery`), ищет APK-ассет `WaterDelivery-<версия>.apk`, скачивает и ставит через FileProvider; в интерфейсе Android баннер обновления. Если в релизе нет APK, обновление не предлагается.
+- **Проверено на эмуляторе `utopia_api35` (Android 15)**: foreground-сервис запускается, пропущенный звонок сохраняется в `call_records.db`; после перезагрузки и разблокировки `BootReceiver` сам поднимает сервис, WorkManager через JNI обновляет `lastSync`/снимок без запуска приложения, входящий звонок после перезагрузки сохраняется.
+- Ограничения: на реальных телефонах (MIUI и др.) автозапуск может требовать разрешения «Автозапуск» в прошивке; release-подпись APK/AAB не настраивалась (по решению заказчика); звонки пока сохраняются локально (без выгрузки в облачную БД).
+
+## Автообновление Windows и ручные релизы
+
+- `tauri-plugin-updater` + `tauri-plugin-process`; endpoint: `https://github.com/maximkarpiza/waterdelivery/releases/latest/download/latest.json`, публичный ключ — в `apps/client/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`), приватный ключ и пароль — в `~/.config/waterdelivery/tauri-updater.key` и `amvera-pg.json` (не в git).
+- `bundle.createUpdaterArtifacts: true`; сборка с `TAURI_SIGNING_PRIVATE_KEY`/`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` создаёт `.exe.sig`.
+- В интерфейсе при запуске выполняется проверка обновления; при наличии новой версии вверху показывается баннер «Доступно обновление X» с кнопками «Обновить» (скачать, установить, перезапустить) и «Позже». Проверено на копии `0.1.2`: баннер увидел релиз `0.1.3`.
+- Ручной релиз: `pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Version <версия> -Notes "..."` (сборка Windows, подпись, генерация `latest.json`, `gh release create/upload`). Для Android можно добавить `-ApkPath <путь>` — APK будет приложен как `WaterDelivery-<версия>.apk`. Опубликованы релизы `v0.1.2` и `v0.1.3`.
+
+## Маршруты
+
+- `crates/routing`: геокодер Geoapify→Nominatim, OSRM `/trip`→`/table`+TSP→`/route`, группировка остановов, отбор под загрузку, ETA, приоритет организаций; кэш геокодера в `client_state.db` (`geocode_cache`).
+- Команда Tauri `route_plan` берёт заказы и настройки (`city`, `service_min`, `group_radius`, `geoapify_key`) из локального снимка и вызывает планировщик.
+- Живая проверка: `cargo run -p wd-routing --example live_check` — три адреса в Донецке, Nominatim + OSRM: `ok=true`, 402 с, 4094 м, ETA 09:02/09:14.
