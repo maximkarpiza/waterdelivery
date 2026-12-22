@@ -5050,7 +5050,7 @@ dependencies = [
 
 [[package]]
 name = "waterdelivery-client"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "jni 0.21.1",
  "rusqlite",
@@ -5071,7 +5071,7 @@ dependencies = [
 
 [[package]]
 name = "wd-admin"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "clap",
@@ -5085,7 +5085,7 @@ dependencies = [
 
 [[package]]
 name = "wd-db"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "serde_json",
  "sqlx",
@@ -5095,7 +5095,7 @@ dependencies = [
 
 [[package]]
 name = "wd-domain"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "chrono",
  "serde",
@@ -5105,7 +5105,7 @@ dependencies = [
 
 [[package]]
 name = "wd-model"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -5113,7 +5113,7 @@ dependencies = [
 
 [[package]]
 name = "wd-routing"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "regex",
@@ -5126,7 +5126,7 @@ dependencies = [
 
 [[package]]
 name = "wd-sync"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "serde_json",
  "wd-model",
