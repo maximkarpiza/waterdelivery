@@ -3223,6 +3223,42 @@ function fmtDateTime(ms: number) {
                     @change="toggleSelect(o.id)"
                   />
                   <span class="addr">{{ o.addressText }}</span>
+                  <span class="card-inline-meta">
+                    <template v-if="inlineBottlesId === o.id">
+                      <input
+                        v-model.number="inlineBottlesVal"
+                        type="number"
+                        min="0"
+                        class="bottles-inline-inp"
+                        @click.stop
+                        @mousedown.stop
+                        @dblclick.stop
+                        @keydown.enter.prevent="commitBottles(o)"
+                        @keydown.esc.prevent="cancelEditBottles"
+                        @blur="commitBottles(o)"
+                      />
+                      <span class="bottles-unit">бут.</span>
+                    </template>
+                    <button
+                      v-else-if="isSelectable(o)"
+                      type="button"
+                      class="bottles-inline-btn"
+                      title="Нажмите, чтобы изменить количество бутылей"
+                      @click.stop="startEditBottles(o)"
+                      @mousedown.stop
+                      @dblclick.stop
+                    >
+                      <b>{{ o.bottles }} бут.</b>
+                    </button>
+                    <b v-else>{{ o.bottles }} бут.</b>
+                    <span class="card-price">{{ o.priceTotal }} ₽</span>
+                    <span
+                      v-if="orderDistrict(o)"
+                      class="district-tag"
+                      :title="'Район: ' + orderDistrict(o)"
+                      >· {{ orderDistrict(o) }}</span
+                    >
+                  </span>
                   <span
                     v-if="o.status === 'delivered'"
                     class="delivered-inline"
@@ -3247,46 +3283,18 @@ function fmtDateTime(ms: number) {
                     :title="statusLabels[o.status] || o.status"
                   ></span>
                 </div>
-                <div class="card-sub">
-                  <template v-if="inlineBottlesId === o.id">
-                    <input
-                      v-model.number="inlineBottlesVal"
-                      type="number"
-                      min="0"
-                      class="bottles-inline-inp"
-                      @click.stop
-                      @mousedown.stop
-                      @dblclick.stop
-                      @keydown.enter.prevent="commitBottles(o)"
-                      @keydown.esc.prevent="cancelEditBottles"
-                      @blur="commitBottles(o)"
-                    />
-                    <span class="bottles-unit">бут.</span>
-                  </template>
-                  <button
-                    v-else-if="isSelectable(o)"
-                    type="button"
-                    class="bottles-inline-btn"
-                    title="Нажмите, чтобы изменить количество бутылей"
-                    @click.stop="startEditBottles(o)"
-                    @mousedown.stop
-                    @dblclick.stop
-                  >
-                    <b>{{ o.bottles }} бут.</b>
-                  </button>
-                  <b v-else>{{ o.bottles }} бут.</b>
-                  <span class="card-price">{{ o.priceTotal }} ₽</span>
-                  <span
-                    v-if="orderDistrict(o)"
-                    class="district-tag"
-                    :title="'Район: ' + orderDistrict(o)"
-                    >{{ orderDistrict(o) }}</span
-                  >
+                <div
+                  v-if="o.deposit || o.pumpQty || o.kind === 'exchange'"
+                  class="card-extra"
+                >
                   <span v-if="o.kind === 'exchange'" class="card-tag"
                     >обмен</span
                   >
+                  <span v-if="o.deposit" class="card-tag"
+                    >залог {{ o.deposit }} ₽</span
+                  >
                   <span
-                    v-else-if="o.pumpQty"
+                    v-if="o.pumpQty"
                     class="card-tag"
                     :title="pumpName(o.pumpId)"
                     >+ помпа {{ o.pumpQty }}</span
@@ -3392,6 +3400,42 @@ function fmtDateTime(ms: number) {
                       oi + 1
                     }}</span>
                     <span class="addr">{{ o.addressText }}</span>
+                    <span class="card-inline-meta">
+                      <template v-if="inlineBottlesId === o.id">
+                        <input
+                          v-model.number="inlineBottlesVal"
+                          type="number"
+                          min="0"
+                          class="bottles-inline-inp"
+                          @click.stop
+                          @mousedown.stop
+                          @dblclick.stop
+                          @keydown.enter.prevent="commitBottles(o)"
+                          @keydown.esc.prevent="cancelEditBottles"
+                          @blur="commitBottles(o)"
+                        />
+                        <span class="bottles-unit">бут.</span>
+                      </template>
+                      <button
+                        v-else-if="isSelectable(o)"
+                        type="button"
+                        class="bottles-inline-btn"
+                        title="Нажмите, чтобы изменить количество бутылей"
+                        @click.stop="startEditBottles(o)"
+                        @mousedown.stop
+                        @dblclick.stop
+                      >
+                        <b>{{ o.bottles }} бут.</b>
+                      </button>
+                      <b v-else>{{ o.bottles }} бут.</b>
+                      <span class="card-price">{{ o.priceTotal }} ₽</span>
+                      <span
+                        v-if="orderDistrict(o)"
+                        class="district-tag"
+                        :title="'Район: ' + orderDistrict(o)"
+                        >· {{ orderDistrict(o) }}</span
+                      >
+                    </span>
                     <span
                       v-if="o.status === 'delivered'"
                       class="delivered-inline"
@@ -3416,46 +3460,18 @@ function fmtDateTime(ms: number) {
                       :title="statusLabels[o.status] || o.status"
                     ></span>
                   </div>
-                  <div class="card-sub">
-                    <template v-if="inlineBottlesId === o.id">
-                      <input
-                        v-model.number="inlineBottlesVal"
-                        type="number"
-                        min="0"
-                        class="bottles-inline-inp"
-                        @click.stop
-                        @mousedown.stop
-                        @dblclick.stop
-                        @keydown.enter.prevent="commitBottles(o)"
-                        @keydown.esc.prevent="cancelEditBottles"
-                        @blur="commitBottles(o)"
-                      />
-                      <span class="bottles-unit">бут.</span>
-                    </template>
-                    <button
-                      v-else-if="isSelectable(o)"
-                      type="button"
-                      class="bottles-inline-btn"
-                      title="Нажмите, чтобы изменить количество бутылей"
-                      @click.stop="startEditBottles(o)"
-                      @mousedown.stop
-                      @dblclick.stop
-                    >
-                      <b>{{ o.bottles }} бут.</b>
-                    </button>
-                    <b v-else>{{ o.bottles }} бут.</b>
-                    <span class="card-price">{{ o.priceTotal }} ₽</span>
-                    <span
-                      v-if="orderDistrict(o)"
-                      class="district-tag"
-                      :title="'Район: ' + orderDistrict(o)"
-                      >{{ orderDistrict(o) }}</span
-                    >
+                  <div
+                    v-if="o.deposit || o.pumpQty || o.kind === 'exchange'"
+                    class="card-extra"
+                  >
                     <span v-if="o.kind === 'exchange'" class="card-tag"
                       >обмен</span
                     >
+                    <span v-if="o.deposit" class="card-tag"
+                      >залог {{ o.deposit }} ₽</span
+                    >
                     <span
-                      v-else-if="o.pumpQty"
+                      v-if="o.pumpQty"
                       class="card-tag"
                       :title="pumpName(o.pumpId)"
                       >+ помпа {{ o.pumpQty }}</span

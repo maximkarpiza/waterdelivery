@@ -111,6 +111,20 @@ impl Client {
         self.kv_set("config", &cfg.to_string())
     }
 
+    fn set_token(&mut self, token: String) {
+        let token = token.trim().to_string();
+        if self.cfg.token != token {
+            // Снимок принадлежит прежнему пользователю — его нельзя переиспользовать
+            // по rev, поэтому сбрасываем локальный кэш (очередь outbox сохраняется).
+            self.snapshot = None;
+            if let Ok(conn) = self.conn() {
+                let _ = conn.execute("DELETE FROM kv WHERE key = 'snapshot'", []);
+            }
+        }
+        self.cfg.token = token;
+        let _ = self.save_config();
+    }
+
     fn pending_count(&self) -> i64 {
         self.conn()
             .ok()
@@ -212,7 +226,12 @@ impl Client {
             }
         };
 
-        match wd_db::sync(&pool, &self.cfg.token, &Value::Array(mutations)).await {
+        let known_rev = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.get("rev"))
+            .and_then(Value::as_i64);
+        match wd_db::sync(&pool, &self.cfg.token, &Value::Array(mutations), known_rev).await {
             Ok(resp) => {
                 if resp.get("ok").and_then(Value::as_bool) != Some(true) {
                     self.last_err = resp.get("error").and_then(Value::as_str).unwrap_or("ошибка синхронизации").to_string();
@@ -425,8 +444,7 @@ async fn poll_access(
         Ok(v) => {
             if v.get("status").and_then(Value::as_str) == Some("approved") {
                 if let Some(token) = v.get("token").and_then(Value::as_str) {
-                    c.cfg.token = token.to_string();
-                    let _ = c.save_config();
+                    c.set_token(token.to_string());
                     c.last_err.clear();
                     c.sync_inner().await;
                     return Ok(json!({"ok": true, "status": "approved", "state": serde_json::from_str::<Value>(&c.state_json()).unwrap_or(Value::Null)}).to_string());
@@ -456,8 +474,7 @@ async fn admin_login_password(
             if token.is_empty() {
                 return Ok(err_json("не удалось войти"));
             }
-            c.cfg.token = token;
-            let _ = c.save_config();
+            c.set_token(token);
             c.last_err.clear();
             c.sync_inner().await;
             Ok(json!({"ok": true, "state": serde_json::from_str::<Value>(&c.state_json()).unwrap_or(Value::Null)}).to_string())
@@ -470,12 +487,13 @@ async fn admin_login_password(
 async fn admin_login(app: AppHandle, token: String) -> Result<String, String> {
     let state = ensure_client(&app)?;
     let mut c = state.lock().await;
-    c.cfg.token = token.trim().to_string();
-    let _ = c.save_config();
-    if c.cfg.token.is_empty() {
+    if token.trim().is_empty() {
+        c.cfg.token.clear();
+        let _ = c.save_config();
         c.last_err = "токен пуст".to_string();
         return Ok(c.state_json());
     }
+    c.set_token(token);
     c.sync_inner().await;
     Ok(c.state_json())
 }
@@ -971,8 +989,7 @@ mod tests {
 
         let pool = client.ensure_pool().await.expect("pool");
         let login = wd_db::login_admin(&pool, "admin", &admin_password).await.expect("login");
-        client.cfg.token = login["token"].as_str().unwrap().to_string();
-        client.save_config().expect("save token");
+        client.set_token(login["token"].as_str().unwrap().to_string());
 
         let order_id = format!("test-client-order-{}", now_ms());
         let mutation = json!({
@@ -995,7 +1012,7 @@ mod tests {
         let cleanup = json!([{"entity":"order","data":{
             "id": order_id, "status":"new", "deleted": true, "updatedAt": now_ms()
         }}]);
-        let res = wd_db::sync(&pool, &client.cfg.token, &cleanup).await.expect("cleanup");
+        let res = wd_db::sync(&pool, &client.cfg.token, &cleanup, None).await.expect("cleanup");
         assert_eq!(res["ok"], true, "{res}");
         let _ = std::fs::remove_dir_all(&dir);
     }

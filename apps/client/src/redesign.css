@@ -446,6 +446,41 @@ body {
   font-size: 11.5px;
   align-items: center;
 }
+.card-inline-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  max-width: 62%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.card-inline-meta b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.card-inline-meta .card-price {
+  font-weight: 600;
+  color: var(--ink);
+}
+.card-inline-meta .district-tag {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.card-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 4px;
+}
 .card-price {
   font-weight: 600;
   color: var(--ink);
@@ -751,9 +786,9 @@ details.set-card > summary .h-sub {
   justify-content: safe center;
 }
 .board > .col {
-  flex: 0 0 320px;
-  width: 320px;
-  max-width: 320px;
+  flex: 0 0 370px;
+  width: 370px;
+  max-width: 370px;
   height: 100%;
 }
 .board > .empty-board {
@@ -762,8 +797,8 @@ details.set-card > summary .h-sub {
 }
 @media (max-width: 900px) {
   .board > .col {
-    flex-basis: min(320px, 86vw);
-    width: min(320px, 86vw);
-    max-width: min(320px, 86vw);
+    flex-basis: min(370px, 86vw);
+    width: min(370px, 86vw);
+    max-width: min(370px, 86vw);
   }
 }

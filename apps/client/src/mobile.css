@@ -796,3 +796,63 @@ button {
   max-width: 88vw;
   text-align: center;
 }
+
+/* Компактная карточка Android: адрес + бутыли/сумма/район в одну строку */
+.m-card-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.m-card-line .m-addr {
+  flex: 1 1 auto;
+  min-width: 48px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.m-inline-meta {
+  flex: 0 1 auto;
+  max-width: 66%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  color: var(--m-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.m-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--m-accent);
+}
+.m-status-dot.st-sent,
+.m-status-dot.st-received,
+.m-status-dot.st-viewed {
+  background: #d18b12;
+}
+.m-status-dot.st-delivered {
+  background: var(--m-ok);
+}
+.m-status-dot.st-cancelled {
+  background: var(--m-red);
+}
+.m-card-extra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 7px;
+}
+.m-card-extra span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--m-warn);
+  background: var(--m-warn-soft);
+  border-radius: 8px;
+  padding: 3px 9px;
+}
+.m-card .m-note {
+  margin-top: 6px;
+}

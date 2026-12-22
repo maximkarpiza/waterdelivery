@@ -75,10 +75,16 @@ pub async fn snapshot(pool: &PgPool, token: &str) -> Result<Value> {
         .await?)
 }
 
-pub async fn sync(pool: &PgPool, token: &str, mutations: &Value) -> Result<Value> {
-    Ok(sqlx::query_scalar::<_, Value>("SELECT api.sync($1, $2)")
+pub async fn sync(
+    pool: &PgPool,
+    token: &str,
+    mutations: &Value,
+    known_rev: Option<i64>,
+) -> Result<Value> {
+    Ok(sqlx::query_scalar::<_, Value>("SELECT api.sync($1, $2, $3)")
         .bind(token)
         .bind(mutations)
+        .bind(known_rev)
         .fetch_one(pool)
         .await?)
 }

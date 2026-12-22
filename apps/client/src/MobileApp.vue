@@ -147,6 +147,23 @@ function dateCount(d: string) {
 function districtName(id: string) {
   return districts.value.find((d) => d.id === id)?.name || "";
 }
+function normAddr(s: string) {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/ё/g, "е")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function orderDistrict(o: AnyObj) {
+  const d = String(o?.district || "").trim();
+  if (d) return d;
+  const addr = addresses.value.find(
+    (a) =>
+      (o.addressId && a.id === o.addressId) ||
+      normAddr(a.canonical) === normAddr(o.addressText),
+  );
+  return addr ? districtName(addr.districtId) : "";
+}
 const paymentLabels: AnyObj = {
   cash: "Наличные",
   cashless: "Безнал",
@@ -1052,19 +1069,24 @@ onUnmounted(() => {
           :class="'st-' + o.status"
           @click="openOrder(o)"
         >
-          <div class="m-card-top">
+          <div class="m-card-line">
+            <span
+              class="m-status-dot"
+              :class="'st-' + o.status"
+              :title="statusLabels[o.status] || o.status"
+            ></span>
             <b class="m-addr">{{ o.addressText }}</b>
-            <span class="m-status" :class="'st-' + o.status">{{
-              statusLabels[o.status] || o.status
-            }}</span>
-          </div>
-          <div class="m-meta">
-            <span>{{ o.bottles }} бут.</span>
-            <span>{{ o.priceTotal }} ₽</span>
-            <span>{{ paymentLabels[o.payment] || o.payment }}</span>
-            <span v-if="o.courierId"
-              >Курьер: {{ courierName(o.courierId) || "—" }}</span
+            <span class="m-inline-meta"
+              >{{ o.bottles }} бут. · {{ o.priceTotal }} ₽<template
+                v-if="orderDistrict(o)"
+              >
+                · {{ orderDistrict(o) }}</template
+              ></span
             >
+          </div>
+          <div v-if="o.deposit || o.pumpQty" class="m-card-extra">
+            <span v-if="o.deposit">залог {{ o.deposit }} ₽</span>
+            <span v-if="o.pumpQty">помпа ×{{ o.pumpQty }}</span>
           </div>
           <div v-if="o.note" class="m-note">{{ o.note }}</div>
           <div class="m-card-actions" @click.stop>
@@ -1145,18 +1167,25 @@ onUnmounted(() => {
             :class="'st-' + o.status"
             @click="openOrder(o)"
           >
-            <div class="m-card-top">
+            <div class="m-card-line">
               <span class="m-seq">{{ o.routeSeq || "•" }}</span>
+              <span
+                class="m-status-dot"
+                :class="'st-' + o.status"
+                :title="statusLabels[o.status] || o.status"
+              ></span>
               <b class="m-addr">{{ o.addressText }}</b>
-              <span class="m-status" :class="'st-' + o.status">{{
-                statusLabels[o.status] || o.status
-              }}</span>
+              <span class="m-inline-meta"
+                >{{ o.bottles }} бут. · {{ o.priceTotal }} ₽<template
+                  v-if="orderDistrict(o)"
+                >
+                  · {{ orderDistrict(o) }}</template
+                ></span
+              >
             </div>
-            <div class="m-meta">
-              <span>{{ o.bottles }} бут.</span>
-              <span>{{ o.priceTotal }} ₽</span>
-              <span>{{ paymentLabels[o.payment] || o.payment }}</span>
+            <div v-if="o.deposit || o.pumpQty" class="m-card-extra">
               <span v-if="o.deposit">залог {{ o.deposit }} ₽</span>
+              <span v-if="o.pumpQty">помпа ×{{ o.pumpQty }}</span>
             </div>
             <div v-if="o.note" class="m-note">{{ o.note }}</div>
             <div class="m-card-actions" @click.stop>
@@ -1262,18 +1291,22 @@ onUnmounted(() => {
           :class="{ 'is-done': helperDone[o.id] }"
           @click="toggleHelperDone(o.id)"
         >
-          <div class="m-card-top">
+          <div class="m-card-line">
             <span class="m-check" :class="{ on: helperDone[o.id] }">{{
               helperDone[o.id] ? "✓" : ""
             }}</span>
             <b class="m-addr">{{ o.addressText }}</b>
-          </div>
-          <div class="m-meta">
-            <span>{{ o.bottles }} бут.</span>
-            <span v-if="o.district">{{ o.district }}</span>
-            <span v-if="o.status === 'delivered'" class="m-done"
-              >доставлено</span
+            <span class="m-inline-meta"
+              >{{ o.bottles }} бут.<template v-if="orderDistrict(o)">
+                · {{ orderDistrict(o) }}</template
+              ><template v-if="o.status === 'delivered'">
+                · доставлено</template
+              ></span
             >
+          </div>
+          <div v-if="o.deposit || o.pumpQty" class="m-card-extra">
+            <span v-if="o.deposit">залог {{ o.deposit }} ₽</span>
+            <span v-if="o.pumpQty">помпа ×{{ o.pumpQty }}</span>
           </div>
           <div v-if="o.note" class="m-note">{{ o.note }}</div>
         </article>
