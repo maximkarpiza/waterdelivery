@@ -13,8 +13,21 @@
 
 - Ядро/серверная часть: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` (по возможности).
 - Клиент: `npm run build` в `apps/client` (проверка фронтенда) и `cargo build -p waterdelivery-client`.
-- Android-сборка (Tauri Mobile) — после подключения Android-платформы.
+- Android-сборка: `npx tauri android build --debug --apk --target aarch64` (из `apps/client`).
 - Изменения схемы БД — только новой миграцией `migrations/NNNN_*.sql`; применять `wd-admin migrate`.
+
+## Релиз и обновление установленного приложения (обязательно после каждого изменения и отправки)
+
+После каждого изменения кода/интерфейса и перед `git push` (или сразу после отправки — не оставлять на потом) обязательно:
+
+1. Поднять `PATCH`-версию **везде**: `Cargo.toml` (workspace), `apps/client/package.json`, `apps/client/src-tauri/tauri.conf.json`, `apps/client/package-lock.json` (`npm install --package-lock-only`), `docs/development.md`.
+2. Собрать и опубликовать Windows-релиз через `scripts/publish-release.ps1 -Version <версия> -Notes "..."` (или `-SkipBuild` после ручной сборки с ключом подписи) — обновляются установщик, подпись и `latest.json` на GitHub Releases.
+3. Обновить установленное приложение на этом ПК: запустить новый `target\release\bundle\nsis\WaterDelivery_<версия>_x64-setup.exe` с ключом `/S` (ставится в `%LOCALAPPDATA%\WaterDelivery`) и проверить запуск/версию.
+4. Собрать Android debug APK актуальной версии и установить на эмулятор/подключённое устройство (`adb install -r ...`), проверить запуск.
+5. Закоммитить изменения, запушить `main` и тег `v<версия>` в `origin` (`maximkarpiza/waterdelivery`).
+6. Обновить `docs/migration.md` (что сделано) и при необходимости `docs/development.md`.
+
+Секреты и ключ подписи берутся из `~/.config/waterdelivery/amvera-pg.json` и `tauri-updater.key`; в репозиторий их не добавлять.
 
 ## Секреты
 
@@ -24,7 +37,7 @@
 ## Версия
 
 - Версия `MAJOR.MINOR.PATCH`; каждое изменение увеличивает `PATCH` на 1; при достижении 100 — `MINOR` +1, `PATCH` = 0.
-- Текущая версия ядра/клиента — `0.1.0`.
+- Текущая версия ядра/клиента — `0.1.5`.
 
 ## Архитектурные ограничения
 

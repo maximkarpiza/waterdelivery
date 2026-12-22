@@ -715,3 +715,14 @@ details.set-card > summary .h-sub {
     flex-wrap: wrap;
   }
 }
+
+.order-price-hint {
+  margin: -2px 0 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.order-price-hint b {
+  color: var(--ink);
+  font-weight: 600;
+}

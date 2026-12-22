@@ -4904,7 +4904,7 @@ function fmtDateTime(ms: number) {
               </select>
             </div>
             <div class="field">
-              <label>Цена, ₽</label>
+              <label>Сумма заказа, ₽</label>
               <input
                 v-model.number="orderForm.priceTotal"
                 type="number"
@@ -4912,14 +4912,20 @@ function fmtDateTime(ms: number) {
               />
             </div>
             <div class="field">
-              <label>Цена за бутыль (пусто = тариф)</label>
+              <label>Цена за 1 бутыль, ₽</label>
               <input
                 v-model="orderForm.pricePerBottle"
                 type="number"
                 class="inp"
-                placeholder="тариф"
+                placeholder="по тарифу"
               />
             </div>
+            <p class="hint span2 order-price-hint">
+              <b>Сумма заказа</b> — итог к оплате (бутыли + помпы), попадает в
+              кассу и отчёты. <b>Цена за 1 бутыль</b> — индивидуальная цена для
+              расчёта: если указать, сумма станет «цена × бутыли + помпы»; если
+              пусто — по тарифной сетке.
+            </p>
 
             <div class="form-section">Примечание</div>
             <div class="field span2">
