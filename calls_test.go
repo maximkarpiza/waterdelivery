@@ -26,6 +26,12 @@ func TestCallHistoryComment(t *testing.T) {
 	if got := callHistoryComment(localCall{Type: "answered", DurationSec: 5, Processed: true}); !strings.Contains(got, "обработан") {
 		t.Fatalf("processed comment = %q", got)
 	}
+	if got := callHistoryComment(localCall{Type: "missed", Processed: true}); !strings.Contains(got, "заказ принят") {
+		t.Fatalf("accepted missed comment = %q", got)
+	}
+	if callShareable(localCall{Type: "missed"}) || !callShareable(localCall{Type: "missed", Processed: true}) || !callShareable(localCall{Type: "answered"}) {
+		t.Fatalf("callShareable rules wrong")
+	}
 }
 
 func TestReadLocalCalls(t *testing.T) {

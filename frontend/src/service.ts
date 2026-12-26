@@ -96,6 +96,7 @@ export const ListCalls = (limit = 40) => nativeCall("listCalls", { limit });
 export const SyncCalls = (hours = 24) => nativeCall("syncCalls", { hours });
 export const MarkCallProcessed = (id: number) =>
   nativeCall("markCallProcessed", { id });
+export const DeleteCall = (id: number) => nativeCall("deleteCall", { id });
 export const OpenInstallPermission = () => nativeCall("openInstallPermission");
 export const CanInstall = () => nativeCall("canInstall");
 export const GetNativePermissions = () => nativeCall("getNativePermissions");

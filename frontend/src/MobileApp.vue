@@ -1415,10 +1415,10 @@ async function loadCalls() {
     const map = new Map<string, AnyObj>();
     if (isDispatcher.value) {
       for (const c of sharedCalls.value) {
-        map.set(
-          `${mobileCallPhoneKey(c.phone)}:${Number(c.incomingAt || 0)}`,
-          c,
-        );
+        map.set(`${mobileCallPhoneKey(c.phone)}:${Number(c.incomingAt || 0)}`, {
+          ...c,
+          localId: null,
+        });
       }
     }
     try {
@@ -1429,8 +1429,13 @@ async function loadCalls() {
       if (Array.isArray(arr)) {
         for (const c of arr) {
           const key = `${mobileCallPhoneKey(c.phone)}:${Number(c.incomingAt || 0)}`;
-          if (!map.has(key))
-            map.set(key, { ...c, userName: me.value?.name || "" });
+          const existing = map.get(key);
+          map.set(key, {
+            ...(existing || {}),
+            ...c,
+            localId: Number(c.id) || 0,
+            userName: existing?.userName || me.value?.name || "",
+          });
         }
       }
     } catch {
@@ -1444,6 +1449,52 @@ async function loadCalls() {
     calls.value = [];
   } finally {
     callsLoading.value = false;
+  }
+}
+function isLocalCall(c: AnyObj): boolean {
+  return Number(c.localId) > 0;
+}
+function isUnresolvedMissedCall(c: AnyObj): boolean {
+  return c.type === "missed" && !c.processed;
+}
+function callStatusLabelMobile(c: AnyObj): string {
+  if (c.type === "missed") return c.processed ? "заказ принят" : "пропущен";
+  if (c.type === "answered") return "отвечен";
+  return String(c.type || "");
+}
+async function acceptMissedCall(c: AnyObj): Promise<void> {
+  if (!isLocalCall(c) || !isUnresolvedMissedCall(c)) return;
+  try {
+    const res = await Svc.MarkCallProcessed(Number(c.localId));
+    if (res && res.ok === false) {
+      showToast(res.error || "Не удалось отметить заказ");
+      return;
+    }
+    showToast("Заказ принят");
+    await loadCalls();
+    void refresh();
+  } catch {
+    showToast("Не удалось отметить заказ");
+  }
+}
+async function deleteMissedCall(c: AnyObj): Promise<void> {
+  if (!isLocalCall(c) || !isUnresolvedMissedCall(c)) return;
+  if (
+    !window.confirm(
+      "Удалить пропущенный звонок? Заказ по нему не будет создан.",
+    )
+  )
+    return;
+  try {
+    const res = await Svc.DeleteCall(Number(c.localId));
+    if (res && res.ok === false) {
+      showToast(res.error || "Не удалось удалить звонок");
+      return;
+    }
+    showToast("Пропущенный звонок удалён");
+    await loadCalls();
+  } catch {
+    showToast("Не удалось удалить звонок");
   }
 }
 function openCalls() {
@@ -3469,6 +3520,11 @@ onUnmounted(() => {
               <button class="m-icon-btn" @click="closeSheet">✕</button>
             </div>
           </div>
+          <p class="m-hint">
+            Пропущенные звонки остаются в журнале и не попадают в общие заказы,
+            пока вы не нажмёте «Заказ принят», не перезвоните клиенту (разговор
+            от 10 секунд) или не удалите звонок.
+          </p>
           <div v-if="callsLoading" class="m-empty">
             <b>Загрузка<WaitDots /></b>
           </div>
@@ -3486,15 +3542,9 @@ onUnmounted(() => {
               }}</b>
               <span
                 class="m-status"
-                :class="{ 'st-missed': c.type === 'missed' }"
+                :class="{ 'st-missed': c.type === 'missed' && !c.processed }"
               >
-                {{
-                  c.type === "missed"
-                    ? "пропущен"
-                    : c.type === "answered"
-                      ? "отвечен"
-                      : c.type
-                }}
+                {{ callStatusLabelMobile(c) }}
               </span>
             </div>
             <div class="m-meta">
@@ -3503,9 +3553,34 @@ onUnmounted(() => {
               <span v-if="c.durationSec">{{ c.durationSec }} с</span>
               <span v-if="c.userName">· {{ c.userName }}</span>
             </div>
-            <div v-if="c.phone" class="m-card-actions" style="margin-top: 6px">
-              <button class="m-btn small soft" @click="dialPhone(c.phone)">
+            <div
+              v-if="
+                (c.phone && canSeePhone) ||
+                (isLocalCall(c) && isUnresolvedMissedCall(c))
+              "
+              class="m-card-actions"
+              style="margin-top: 6px"
+            >
+              <button
+                v-if="c.phone && canSeePhone"
+                class="m-btn small soft"
+                @click="dialPhone(c.phone)"
+              >
                 ☎ Позвонить
+              </button>
+              <button
+                v-if="isLocalCall(c) && isUnresolvedMissedCall(c)"
+                class="m-btn small primary"
+                @click="acceptMissedCall(c)"
+              >
+                Заказ принят
+              </button>
+              <button
+                v-if="isLocalCall(c) && isUnresolvedMissedCall(c)"
+                class="m-btn small ghost"
+                @click="deleteMissedCall(c)"
+              >
+                Удалить
               </button>
             </div>
           </article>

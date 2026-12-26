@@ -16,6 +16,7 @@ data class StoredCall(
     val durationSec: Int,
     val processed: Boolean,
     val callLogId: Long?,
+    val resolvedAt: Long,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -26,13 +27,16 @@ data class StoredCall(
         put("durationSec", durationSec)
         put("processed", processed)
         put("callLogId", callLogId ?: JSONObject.NULL)
+        put("resolvedAt", resolvedAt)
     }
 }
 
 /**
  * Локальная база звонков (`filesDir/call_records.db`) с правилами OrderControl:
  * - отвеченный звонок сохраняется всегда;
- * - пропущенный — только в рабочее время (будни 08:00-17:00);
+ * - пропущенный — только в рабочее время; он остаётся локальным и не создаёт
+ *   заказ, пока оператор не перезвонит успешно (>= 10 с), не нажмёт
+ *   «Заказ принят» или не удалит его;
  * - повторный звонок с открытой (необработанной) записью по тому же номеру склеивается;
  * - скрытый номер сохраняется отдельной записью и не склеивается с другими.
  */
@@ -41,6 +45,7 @@ object CallStore {
     const val TYPE_INCOMING = "incoming"
     const val TYPE_MISSED = "missed"
     const val TYPE_ANSWERED = "answered"
+    const val MIN_CALLBACK_SEC = 10
 
     private const val DB_NAME = "call_records.db"
     private const val TABLE = "call_records"
@@ -60,9 +65,14 @@ object CallStore {
                 duration_sec INTEGER NOT NULL DEFAULT 0,
                 processed INTEGER NOT NULL DEFAULT 0,
                 call_log_id INTEGER,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                resolved_at INTEGER NOT NULL DEFAULT 0
             )"""
         )
+        try {
+            db.execSQL("ALTER TABLE $TABLE ADD COLUMN resolved_at INTEGER NOT NULL DEFAULT 0")
+        } catch (_: Exception) {
+        }
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_call_records_phone ON $TABLE(phone)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_call_records_call_log ON $TABLE(call_log_id)")
         return db
@@ -81,6 +91,11 @@ object CallStore {
         val phone = PhoneNormalizer.normalize(numberRaw)
         val duration = durationSec?.takeIf { it > 0 }
         val type = if (answered) TYPE_ANSWERED else TYPE_MISSED
+        val resolvedAt = if (answered) {
+            incomingAt.takeIf { it > 0 } ?: System.currentTimeMillis()
+        } else {
+            0L
+        }
 
         val db = open(context)
         db.use { d ->
@@ -94,6 +109,12 @@ object CallStore {
                     put("incoming_at", incomingAt)
                     put("type", if (mergedAnswered) TYPE_ANSWERED else TYPE_MISSED)
                     put("duration_sec", duration ?: openRecord.durationSec)
+                    if (mergedAnswered && openRecord.resolvedAt <= 0L) {
+                        put(
+                            "resolved_at",
+                            incomingAt.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                        )
+                    }
                     if (openRecord.name.isNullOrBlank() && !name.isNullOrBlank()) put("name", name)
                     if (callLogId != null) put("call_log_id", callLogId)
                 }
@@ -110,6 +131,7 @@ object CallStore {
                 put("processed", 0)
                 if (callLogId != null) put("call_log_id", callLogId)
                 put("created_at", System.currentTimeMillis())
+                put("resolved_at", resolvedAt)
             }
             d.insert(TABLE, null, values)
         }
@@ -118,16 +140,21 @@ object CallStore {
     /** Завершение сессии PHONE_STATE: длительность/номер уточняются по журналу вызовов. */
     fun finalizeSession(context: Context, session: CallSession): Long? {
         val sessionNumber = PhoneNormalizer.normalize(session.number)
-        val entry = if (CallLogReader.hasPermission(context)) {
-            CallLogReader.findEntryForSession(context, session)
-        } else {
-            null
-        }
-        val matchingEntry = entry?.takeIf {
+        val hasLog = CallLogReader.hasPermission(context)
+        val rawEntry = if (hasLog) CallLogReader.findRawEntryForSession(context, session) else null
+        // Отклонённые, заблокированные (чёрный список) и отменённые звонки не сохраняем.
+        if (rawEntry != null && !CallLogReader.isStorableType(rawEntry.type)) return null
+        val allowedEntry = rawEntry?.takeIf { CallLogReader.isStorableType(it.type) }
+        // При доступе к журналу непропущенный входящий без записи MISSED не сохраняем:
+        // если это был реальный пропущенный, его доберёт catchUp, когда журнал обновится.
+        if (!session.answered && hasLog && allowedEntry == null) return null
+        val answered = session.answered || allowedEntry?.answered == true
+
+        val matchingEntry = allowedEntry?.takeIf {
             sessionNumber == null || PhoneNormalizer.normalize(it.number) == sessionNumber
         }
         val durationSec = matchingEntry?.durationSec?.takeIf { it > 0 }
-            ?: if (session.answered) {
+            ?: if (answered) {
                 ((System.currentTimeMillis() - session.startedAt) / 1000).toInt().takeIf { it > 0 }
             } else {
                 null
@@ -137,44 +164,47 @@ object CallStore {
             return registerIncoming(
                 context = context,
                 numberRaw = session.number,
-                answered = session.answered,
+                answered = answered,
                 incomingAt = session.startedAt,
                 callLogId = matchingEntry?.id,
                 durationSec = durationSec,
             )
         }
 
-        if (entry != null && !isCallLogKnown(context, entry.id)) {
+        if (matchingEntry != null && !isCallLogKnown(context, matchingEntry.id)) {
             return registerIncoming(
                 context = context,
-                numberRaw = entry.number,
-                answered = entry.answered,
-                incomingAt = entry.date,
-                callLogId = entry.id,
+                numberRaw = matchingEntry.number,
+                answered = answered,
+                incomingAt = matchingEntry.date,
+                callLogId = matchingEntry.id,
                 durationSec = durationSec,
             )
         }
 
-        return registerIncoming(
-            context = context,
-            numberRaw = null,
-            answered = session.answered,
-            incomingAt = session.startedAt,
-            callLogId = null,
-            durationSec = durationSec,
-        )
+        if (!hasLog) {
+            return registerIncoming(
+                context = context,
+                numberRaw = null,
+                answered = answered,
+                incomingAt = session.startedAt,
+                callLogId = null,
+                durationSec = durationSec,
+            )
+        }
+        return null
     }
 
     /**
      * Догрузка пропущенных/входящих вызовов из системного журнала (на случай,
-     * если процесс приложения не работал во время звонка).
+     * если процесс приложения не работал во время звонка), и проверка успешных
+     * пере́звонов клиентам.
      */
     fun catchUp(context: Context, hours: Int): Int {
         if (!CallLogReader.hasPermission(context)) return 0
         val now = System.currentTimeMillis()
         val since = now - hours.coerceAtLeast(1) * 60L * 60L * 1000L
         val entries = CallLogReader.incomingBetween(context, since, now)
-        if (entries.isEmpty()) return 0
 
         var added = 0
         for (entry in entries.sortedBy { it.date }) {
@@ -195,7 +225,47 @@ object CallStore {
             )
             if (id != null) added++
         }
+        resolveCallbacks(context, hours)
         return added
+    }
+
+    /**
+     * Успешный пере́звон клиенту — исходящий звонок с разговором от 10 секунд.
+     * Снимает «пропущен»: запись становится отвеченной и попадает в заказы.
+     */
+    fun resolveCallbacks(context: Context, hours: Int): Int = synchronized(lock) {
+        if (!CallLogReader.hasPermission(context)) return@synchronized 0
+        val now = System.currentTimeMillis()
+        val since = now - hours.coerceAtLeast(1) * 60L * 60L * 1000L
+        val outgoing = CallLogReader.outgoingBetween(context, since, now)
+            .filter { it.durationSec >= MIN_CALLBACK_SEC }
+        if (outgoing.isEmpty()) return@synchronized 0
+
+        var resolved = 0
+        val db = open(context)
+        db.use { d ->
+            for (entry in outgoing.sortedBy { it.date }) {
+                val phone = PhoneNormalizer.normalize(entry.number) ?: continue
+                val ids = ArrayList<Pair<Long, Int>>()
+                d.rawQuery(
+                    "SELECT id, duration_sec FROM $TABLE WHERE phone = ? AND type = ? " +
+                        "AND processed = 0 AND incoming_at <= ?",
+                    arrayOf(phone, TYPE_MISSED, entry.date.toString()),
+                ).use { c ->
+                    while (c.moveToNext()) ids.add(c.getLong(0) to c.getInt(1))
+                }
+                for ((id, oldDuration) in ids) {
+                    val values = ContentValues().apply {
+                        put("type", TYPE_ANSWERED)
+                        put("duration_sec", maxOf(oldDuration, entry.durationSec))
+                        put("processed", 1)
+                        put("resolved_at", entry.date.takeIf { it > 0 } ?: now)
+                    }
+                    resolved += d.update(TABLE, values, "id = ?", arrayOf(id.toString()))
+                }
+            }
+        }
+        resolved
     }
 
     fun list(context: Context, limit: Int): List<StoredCall> = synchronized(lock) {
@@ -204,7 +274,7 @@ object CallStore {
         val db = open(context)
         db.use { d ->
             d.rawQuery(
-                "SELECT id, phone, name, type, incoming_at, duration_sec, processed, call_log_id " +
+                "SELECT id, phone, name, type, incoming_at, duration_sec, processed, call_log_id, resolved_at " +
                     "FROM $TABLE ORDER BY incoming_at DESC, id DESC LIMIT ?",
                 arrayOf(safeLimit.toString()),
             ).use { cursor ->
@@ -219,6 +289,7 @@ object CallStore {
                             durationSec = cursor.getInt(5),
                             processed = cursor.getInt(6) != 0,
                             callLogId = if (cursor.isNull(7)) null else cursor.getLong(7),
+                            resolvedAt = if (cursor.isNull(8)) 0L else cursor.getLong(8),
                         )
                     )
                 }
@@ -262,11 +333,25 @@ object CallStore {
         changed
     }
 
+    /** Ручная отметка «Заказ принят» для пропущенного звонка. */
     fun markProcessed(context: Context, id: Long): Int = synchronized(lock) {
+        if (id <= 0) return@synchronized 0
         val db = open(context)
         db.use { d ->
-            val values = ContentValues().apply { put("processed", 1) }
+            val values = ContentValues().apply {
+                put("processed", 1)
+                put("resolved_at", System.currentTimeMillis())
+            }
             d.update(TABLE, values, "id = ?", arrayOf(id.toString()))
+        }
+    }
+
+    /** Удаление необработанного пропущенного звонка (заказ по нему не создаётся). */
+    fun delete(context: Context, id: Long): Int = synchronized(lock) {
+        if (id <= 0) return@synchronized 0
+        val db = open(context)
+        db.use { d ->
+            d.delete(TABLE, "id = ? AND type = ? AND processed = 0", arrayOf(id.toString(), TYPE_MISSED))
         }
     }
 
@@ -292,7 +377,7 @@ object CallStore {
 
     private fun findOpenByPhone(db: SQLiteDatabase, phone: String): StoredCall? {
         db.rawQuery(
-            "SELECT id, phone, name, type, incoming_at, duration_sec, processed, call_log_id " +
+            "SELECT id, phone, name, type, incoming_at, duration_sec, processed, call_log_id, resolved_at " +
                 "FROM $TABLE WHERE phone = ? AND processed = 0 ORDER BY id DESC LIMIT 1",
             arrayOf(phone),
         ).use { cursor ->
@@ -306,6 +391,7 @@ object CallStore {
                 durationSec = cursor.getInt(5),
                 processed = cursor.getInt(6) != 0,
                 callLogId = if (cursor.isNull(7)) null else cursor.getLong(7),
+                resolvedAt = if (cursor.isNull(8)) 0L else cursor.getLong(8),
             )
         }
     }

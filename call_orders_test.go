@@ -24,7 +24,8 @@ func openCallsTestDB(t *testing.T, path string) *sql.DB {
 		duration_sec INTEGER NOT NULL DEFAULT 0,
 		processed INTEGER NOT NULL DEFAULT 0,
 		call_log_id INTEGER,
-		created_at INTEGER NOT NULL
+		created_at INTEGER NOT NULL,
+		resolved_at INTEGER NOT NULL DEFAULT 0
 	)`)
 	if err != nil {
 		t.Fatal(err)
@@ -34,15 +35,30 @@ func openCallsTestDB(t *testing.T, path string) *sql.DB {
 
 func insertCallTest(t *testing.T, db *sql.DB, phone, name, typ string, incomingAt int64) int64 {
 	t.Helper()
+	resolvedAt := int64(0)
+	if typ != "missed" {
+		resolvedAt = incomingAt
+	}
 	res, err := db.Exec(
-		`INSERT INTO call_records(phone, name, type, incoming_at, duration_sec, processed, created_at) VALUES (?,?,?,?,0,0,?)`,
-		phone, name, typ, incomingAt, incomingAt,
+		`INSERT INTO call_records(phone, name, type, incoming_at, duration_sec, processed, created_at, resolved_at) VALUES (?,?,?,?,0,0,?,?)`,
+		phone, name, typ, incomingAt, incomingAt, resolvedAt,
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id, _ := res.LastInsertId()
 	return id
+}
+
+// resolveCallTest имитирует ручную отметку «Заказ принят» (или успешный пере́звон).
+func resolveCallTest(t *testing.T, db *sql.DB, id int64, at int64) {
+	t.Helper()
+	if _, err := db.Exec(
+		`UPDATE call_records SET processed = 1, resolved_at = ? WHERE id = ?`,
+		at, id,
+	); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestAutoOrdersFromCalls(t *testing.T) {
@@ -100,8 +116,14 @@ func TestAutoOrdersFromCalls(t *testing.T) {
 		t.Fatalf("no orders expected on baseline, got %d", n)
 	}
 
-	// 2. Новый звонок с известного номера: копируем прошлый заказ, без курьера.
-	insertCallTest(t, callsDB, "+79490000001", "Козыря 23-33", "missed", callAt)
+	// 2. Новый пропущенный звонок: сначала только в журнале, без заказа.
+	missedID := insertCallTest(t, callsDB, "+79490000001", "Козыря 23-33", "missed", callAt)
+	svc.autoOrdersFromCallsLocked()
+	if n := svc.pendingCountLocked(); n != 0 {
+		t.Fatalf("unresolved missed call must not create order, pending = %d", n)
+	}
+	// Оператор нажал «Заказ принят» — теперь создаётся черновик с прошлым заказом.
+	resolveCallTest(t, callsDB, missedID, callAt+30_000)
 	svc.autoOrdersFromCallsLocked()
 	if n := svc.pendingCountLocked(); n != 1 {
 		t.Fatalf("pending = %d, want 1", n)
@@ -131,7 +153,8 @@ func TestAutoOrdersFromCalls(t *testing.T) {
 	}
 
 	// 4. Новый номер с подписью контакта: подпись становится адресом.
-	insertCallTest(t, callsDB, "+79491112233", "Новый адрес 15", "missed", callAt+900_000)
+	missedNewID := insertCallTest(t, callsDB, "+79491112233", "Новый адрес 15", "missed", callAt+900_000)
+	resolveCallTest(t, callsDB, missedNewID, callAt+930_000)
 	svc.autoOrdersFromCallsLocked()
 	if n := svc.pendingCountLocked(); n != 2 {
 		t.Fatalf("pending = %d, want 2", n)
@@ -161,8 +184,8 @@ func TestAutoOrdersFromCalls(t *testing.T) {
 	if n := svc.pendingCountLocked(); n != 3 {
 		t.Fatalf("hidden number must be skipped, pending=%d", n)
 	}
-	if got := svc.kvInt64("autoCallLastID"); got != 6 {
-		t.Fatalf("lastID = %d, want 6", got)
+	if got := svc.kvInt64("autoCallLastID"); got != 1 {
+		t.Fatalf("baseline autoCallLastID = %d, want 1", got)
 	}
 }
 
@@ -224,6 +247,7 @@ func TestAutoOrderPicksUpContactLabelLater(t *testing.T) {
 
 	// Звонок с новым номером без подписи: черновик с номером вместо адреса.
 	callID := insertCallTest(t, callsDB, "+79495556677", "", "missed", callAt)
+	resolveCallTest(t, callsDB, callID, callAt+20_000)
 	svc.autoOrdersFromCallsLocked()
 	if n := svc.pendingCountLocked(); n != 1 {
 		t.Fatalf("pending = %d, want 1", n)
@@ -308,7 +332,8 @@ func TestAutoOrderSkipsNonClients(t *testing.T) {
 	callAt := time.Date(2026, 12, 26, 12, 0, 0, 0, time.FixedZone("MSK", 3*3600)).UnixMilli()
 
 	// Постоянный «не клиент» — заказ не создаётся.
-	insertCallTest(t, callsDB, "+79490000001", "Спам", "missed", callAt)
+	callID := insertCallTest(t, callsDB, "+79490000001", "Спам", "missed", callAt)
+	resolveCallTest(t, callsDB, callID, callAt+1000)
 	svc.autoOrdersFromCallsLocked()
 	if n := svc.pendingCountLocked(); n != 0 {
 		t.Fatalf("permanent non-client must be skipped, pending=%d", n)
@@ -319,14 +344,16 @@ func TestAutoOrderSkipsNonClients(t *testing.T) {
 	st := asMap(state2["settings"])
 	st["non_clients_once"] = `["` + phoneMatchKey("+79490000002") + `:` + strconv.FormatInt(callAt+1000, 10) + `"]`
 	svc.snapshot, _ = json.Marshal(state2)
-	insertCallTest(t, callsDB, "+79490000002", "", "missed", callAt+1000)
+	callID = insertCallTest(t, callsDB, "+79490000002", "", "missed", callAt+1000)
+	resolveCallTest(t, callsDB, callID, callAt+2000)
 	svc.autoOrdersFromCallsLocked()
 	if n := svc.pendingCountLocked(); n != 0 {
 		t.Fatalf("one-time non-client call must be skipped, pending=%d", n)
 	}
 
 	// Следующий звонок с того же номера снова создаёт заказ.
-	insertCallTest(t, callsDB, "+79490000002", "", "missed", callAt+60_000)
+	callID = insertCallTest(t, callsDB, "+79490000002", "", "missed", callAt+60_000)
+	resolveCallTest(t, callsDB, callID, callAt+61_000)
 	svc.autoOrdersFromCallsLocked()
 	if n := svc.pendingCountLocked(); n != 1 {
 		t.Fatalf("next call must create order, pending=%d", n)

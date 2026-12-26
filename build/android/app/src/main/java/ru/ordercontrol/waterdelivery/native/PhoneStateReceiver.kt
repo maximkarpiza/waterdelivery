@@ -75,7 +75,25 @@ class PhoneStateReceiver : BroadcastReceiver() {
                             } catch (_: Exception) {
                             }
                         }
-                        if (!outgoing) {
+                        if (outgoing) {
+                            // Исходящий звонок (пере́звон клиенту): после отбоя проверяем,
+                            // что разговор длился от 10 секунд, и снимаем «пропущен».
+                            try {
+                                Thread.sleep(CALL_LOG_CATCH_UP_MS)
+                            } catch (_: InterruptedException) {
+                            }
+                            var resolved = 0
+                            try {
+                                resolved = CallStore.resolveCallbacks(appContext, 24)
+                            } catch (_: Exception) {
+                            }
+                            if (resolved > 0) {
+                                try {
+                                    SyncScheduler.scheduleCallOrder(appContext)
+                                } catch (_: Exception) {
+                                }
+                            }
+                        } else {
                             try {
                                 SyncScheduler.scheduleCallOrder(appContext)
                             } catch (_: Exception) {

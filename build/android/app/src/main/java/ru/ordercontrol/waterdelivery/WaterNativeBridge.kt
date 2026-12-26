@@ -278,9 +278,27 @@ class WaterNativeBridge(private val activity: Activity) {
             val args = runCatching { JSONObject(payload) }.getOrNull()
             val id = args?.optLong("id", 0L) ?: 0L
             val changed = CallStore.markProcessed(context, id)
+            if (changed > 0) {
+                try {
+                    ru.ordercontrol.waterdelivery.sync.SyncScheduler.scheduleCallOrder(context)
+                } catch (_: Exception) {
+                }
+            }
             jsonOf("ok" to true, "changed" to changed).toString()
         } catch (e: Exception) {
             jsonOf("ok" to false, "error" to (e.message ?: "Ошибка отметки звонка")).toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun deleteCall(payload: String): String {
+        return try {
+            val args = runCatching { JSONObject(payload) }.getOrNull()
+            val id = args?.optLong("id", 0L) ?: 0L
+            val removed = CallStore.delete(context, id)
+            jsonOf("ok" to true, "removed" to removed).toString()
+        } catch (e: Exception) {
+            jsonOf("ok" to false, "error" to (e.message ?: "Ошибка удаления звонка")).toString()
         }
     }
 
@@ -356,6 +374,7 @@ object NativeLifecycle {
                     CallStore.catchUp(context, 24 * 7)
                     CallStore.refreshNames(context)
                     ru.ordercontrol.waterdelivery.sync.SyncScheduler.schedule(activity)
+                    ru.ordercontrol.waterdelivery.sync.SyncScheduler.scheduleCallOrder(activity)
                 }
             } catch (_: Exception) {
             }

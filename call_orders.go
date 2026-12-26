@@ -16,6 +16,34 @@ type callRecordRow struct {
 	Name       string
 	Type       string
 	IncomingAt int64
+	Processed  bool
+	ResolvedAt int64
+}
+
+func callsTableHasColumn(db *sql.DB, col string) bool {
+	rows, err := db.Query(`PRAGMA table_info(call_records)`)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk) == nil && name == col {
+			return true
+		}
+	}
+	return false
+}
+
+// callRecordResolved: пропущенный звонок становится заказом только после
+// пере́звона клиенту (>= 10 с) или ручной отметки «Заказ принят».
+func callRecordResolved(c callRecordRow) bool {
+	if strings.TrimSpace(c.Type) == "missed" {
+		return c.Processed || c.ResolvedAt > 0
+	}
+	return strings.TrimSpace(c.Type) != ""
 }
 
 // autoOrdersFromCallsLocked создаёт черновики заказов из новых входящих
@@ -36,14 +64,23 @@ func (s *Service) autoOrdersFromCallsLocked() {
 	}
 	defer cdb.Close()
 	cdb.SetMaxOpenConns(1)
-	rows, err := cdb.Query(`SELECT id, COALESCE(phone,''), COALESCE(name,''), COALESCE(type,''), COALESCE(incoming_at,0) FROM call_records ORDER BY id`)
+	hasResolved := callsTableHasColumn(cdb, "resolved_at")
+	selectSQL := `SELECT id, COALESCE(phone,''), COALESCE(name,''), COALESCE(type,''), COALESCE(incoming_at,0), COALESCE(processed,0), 0 FROM call_records ORDER BY id`
+	if hasResolved {
+		selectSQL = `SELECT id, COALESCE(phone,''), COALESCE(name,''), COALESCE(type,''), COALESCE(incoming_at,0), COALESCE(processed,0), COALESCE(resolved_at,0) FROM call_records ORDER BY id`
+	}
+	rows, err := cdb.Query(selectSQL)
 	if err != nil {
 		return
 	}
 	var calls []callRecordRow
 	for rows.Next() {
 		var c callRecordRow
-		if rows.Scan(&c.ID, &c.Phone, &c.Name, &c.Type, &c.IncomingAt) == nil {
+		var processed int
+		var resolved int64
+		if rows.Scan(&c.ID, &c.Phone, &c.Name, &c.Type, &c.IncomingAt, &processed, &resolved) == nil {
+			c.Processed = processed != 0
+			c.ResolvedAt = resolved
 			calls = append(calls, c)
 		}
 	}
@@ -57,28 +94,45 @@ func (s *Service) autoOrdersFromCallsLocked() {
 		s.setKVInt64("autoCallLastID", maxID)
 		return
 	}
+	// autoCallLastID — порог старой истории; новые звонки выше него
+	// обрабатываются по мере разрешения (auto_call_done защищает от повторов).
 	lastID, _ := strconv.ParseInt(strings.TrimSpace(rawLast), 10, 64)
-	state := s.currentStateLocked()
-	me := asMap(state["me"])
-	if me == nil || !isDispatcherUser(me) {
-		if lastID < maxID {
-			s.setKVInt64("autoCallLastID", maxID)
-		}
-		return
-	}
-	autoIDs := s.loadAutoCallOrderIDsLocked()
-	s.refreshAutoOrdersFromCallLabelsLocked(&state, me, calls, autoIDs)
 	if lastID >= maxID {
 		return
 	}
-	newLast := lastID
+	state := s.currentStateLocked()
+	me := asMap(state["me"])
+	if me == nil || !isDispatcherUser(me) {
+		return
+	}
+	done := map[int64]bool{}
+	if drows, derr := s.db.Query(`SELECT call_id FROM auto_call_done`); derr == nil {
+		for drows.Next() {
+			var id int64
+			if drows.Scan(&id) == nil {
+				done[id] = true
+			}
+		}
+		drows.Close()
+	}
+	markDone := func(id int64) {
+		_, _ = s.db.Exec(`INSERT OR IGNORE INTO auto_call_done(call_id) VALUES (?1)`, id)
+		done[id] = true
+	}
+	autoIDs := s.loadAutoCallOrderIDsLocked()
+	s.refreshAutoOrdersFromCallLabelsLocked(&state, me, calls, autoIDs)
 	for _, c := range calls {
-		if c.ID <= lastID {
+		if c.ID <= lastID || done[c.ID] {
 			continue
 		}
-		newLast = c.ID
+		if !callRecordResolved(c) {
+			// Пропущенный звонок показывается в журнале, но в общие заказы
+			// не попадает до пере́звона клиенту или ручной отметки.
+			continue
+		}
 		phone := strings.TrimSpace(c.Phone)
 		if phone == "" {
+			markDone(c.ID)
 			continue
 		}
 		callAt := c.IncomingAt
@@ -87,9 +141,11 @@ func (s *Service) autoOrdersFromCallsLocked() {
 		}
 		day := time.UnixMilli(callAt).In(time.FixedZone("MSK", 3*3600)).Format("2006-01-02")
 		if callExcludedBySettings(state, phone, callAt) {
+			markDone(c.ID)
 			continue
 		}
 		if s.autoOrderActiveForDayLocked(phone, day, state) {
+			markDone(c.ID)
 			continue
 		}
 		data, err := buildCallOrderData(state, me, phone, c.Name, day, callAt, nowMS(), autoIDs)
@@ -105,9 +161,9 @@ func (s *Service) autoOrdersFromCallsLocked() {
 			`INSERT OR REPLACE INTO auto_call_orders(call_id, phone, day, order_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)`,
 			c.ID, phone, day, orderID, nowMS(),
 		)
+		markDone(c.ID)
 		state = s.currentStateLocked()
 	}
-	s.setKVInt64("autoCallLastID", newLast)
 }
 
 type autoCallLink struct {

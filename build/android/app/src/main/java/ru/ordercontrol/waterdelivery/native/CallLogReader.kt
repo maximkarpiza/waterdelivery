@@ -23,24 +23,65 @@ object CallLogReader {
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) ==
             PackageManager.PERMISSION_GRANTED
 
-    fun incomingBetween(context: Context, fromMillis: Long, toMillis: Long): List<CallLogEntry> {
+    /** Сохраняем только входящие/пропущенные; отклонённые, заблокированные и отменённые — никогда. */
+    fun isStorableType(type: Int): Boolean =
+        type == CallLog.Calls.INCOMING_TYPE || type == CallLog.Calls.MISSED_TYPE
+
+    fun incomingBetween(context: Context, fromMillis: Long, toMillis: Long): List<CallLogEntry> =
+        queryEntries(
+            context,
+            fromMillis,
+            toMillis,
+            intArrayOf(CallLog.Calls.INCOMING_TYPE, CallLog.Calls.MISSED_TYPE),
+        )
+
+    /** Исходящие звонки (пере́звоны клиентам) для проверки успешного дозвона. */
+    fun outgoingBetween(context: Context, fromMillis: Long, toMillis: Long): List<CallLogEntry> =
+        queryEntries(
+            context,
+            fromMillis,
+            toMillis,
+            intArrayOf(CallLog.Calls.OUTGOING_TYPE),
+        )
+
+    /**
+     * Ближайшая запись журнала около начала сессии (любого типа), чтобы отличить
+     * пропущенный звонок от отклонённого/заблокированного/отменённого.
+     */
+    fun findRawEntryForSession(context: Context, session: CallSession): CallLogEntry? {
+        val entries = queryEntries(
+            context,
+            session.startedAt - CLOCK_SKEW_MS,
+            session.startedAt + MATCH_WINDOW_MS,
+            null,
+        )
+        return entries
+            .filter { it.date in (session.startedAt - CLOCK_SKEW_MS)..(session.startedAt + MATCH_WINDOW_MS) }
+            .minByOrNull { kotlin.math.abs(it.date - session.startedAt) }
+    }
+
+    private fun queryEntries(
+        context: Context,
+        fromMillis: Long,
+        toMillis: Long,
+        types: IntArray?,
+    ): List<CallLogEntry> {
         if (!hasPermission(context)) return emptyList()
         val result = ArrayList<CallLogEntry>()
-        val selection = "${CallLog.Calls.DATE} >= ? AND ${CallLog.Calls.DATE} <= ? " +
-            "AND ${CallLog.Calls.TYPE} IN (?, ?, ?)"
-        val args = arrayOf(
-            fromMillis.toString(),
-            toMillis.toString(),
-            CallLog.Calls.INCOMING_TYPE.toString(),
-            CallLog.Calls.MISSED_TYPE.toString(),
-            CallLog.Calls.REJECTED_TYPE.toString(),
-        )
+        var selection = "${CallLog.Calls.DATE} >= ? AND ${CallLog.Calls.DATE} <= ?"
+        val args = ArrayList<String>()
+        args.add(fromMillis.toString())
+        args.add(toMillis.toString())
+        if (types != null && types.isNotEmpty()) {
+            selection += " AND ${CallLog.Calls.TYPE} IN (${types.joinToString(",") { "?" }})"
+            types.forEach { args.add(it.toString()) }
+        }
         try {
             context.contentResolver.query(
                 CallLog.Calls.CONTENT_URI,
                 PROJECTION,
                 selection,
-                args,
+                args.toTypedArray(),
                 "${CallLog.Calls.DATE} DESC",
             )?.use { cursor ->
                 val idIndex = cursor.getColumnIndexOrThrow(CallLog.Calls._ID)
@@ -67,12 +108,6 @@ object CallLogReader {
         }
         return result
     }
-
-    /** Ближайшая запись входящего вызова около времени начала сессии. */
-    fun findEntryForSession(context: Context, session: CallSession): CallLogEntry? =
-        incomingBetween(context, session.startedAt - CLOCK_SKEW_MS, session.startedAt + MATCH_WINDOW_MS)
-            .filter { it.date in (session.startedAt - CLOCK_SKEW_MS)..(session.startedAt + MATCH_WINDOW_MS) }
-            .minByOrNull { kotlin.math.abs(it.date - session.startedAt) }
 
     private val PROJECTION = arrayOf(
         CallLog.Calls._ID,

@@ -26,9 +26,11 @@ type localCall struct {
 }
 
 type callSyncState struct {
-	DBAt   int64
-	HistAt int64
-	Name   string
+	DBAt    int64
+	HistAt  int64
+	Name    string
+	DBSig   string
+	HistSig string
 }
 
 type callHistoryPushItem struct {
@@ -43,6 +45,18 @@ type callHistoryPushItem struct {
 
 func callSyncID(operatorID string, localID, incomingAt int64) string {
 	return fmt.Sprintf("%s:%d:%d", operatorID, localID, incomingAt)
+}
+
+func callSyncSig(c localCall) string {
+	return fmt.Sprintf("%s|%d|%t|%s|%s",
+		strings.TrimSpace(c.Type), c.DurationSec, c.Processed,
+		strings.TrimSpace(c.Name), strings.TrimSpace(c.Phone))
+}
+
+// callShareable: неразрешённый пропущенный звонок остаётся только локально
+// (в журнале устройства) и не попадает в общую историю/облако.
+func callShareable(c localCall) bool {
+	return strings.TrimSpace(c.Type) != "missed" || c.Processed
 }
 
 func callHistoryComment(c localCall) string {
@@ -61,7 +75,11 @@ func callHistoryComment(c localCall) string {
 		kind += fmt.Sprintf(" · %d с", c.DurationSec)
 	}
 	if c.Processed {
-		kind += " · обработан"
+		if strings.TrimSpace(c.Type) == "missed" {
+			kind += " · заказ принят"
+		} else {
+			kind += " · обработан"
+		}
 	}
 	return kind
 }
@@ -126,7 +144,7 @@ func readLocalCalls(dataDir string) ([]localCall, error) {
 
 func (s *Service) loadSyncedCallsLocked() map[string]callSyncState {
 	out := make(map[string]callSyncState)
-	rows, err := s.db.Query(`SELECT id, db_synced_at, history_synced_at, name FROM synced_calls`)
+	rows, err := s.db.Query(`SELECT id, db_synced_at, history_synced_at, name, db_sig, hist_sig FROM synced_calls`)
 	if err != nil {
 		return out
 	}
@@ -134,7 +152,7 @@ func (s *Service) loadSyncedCallsLocked() map[string]callSyncState {
 	for rows.Next() {
 		var id string
 		var st callSyncState
-		if rows.Scan(&id, &st.DBAt, &st.HistAt, &st.Name) == nil {
+		if rows.Scan(&id, &st.DBAt, &st.HistAt, &st.Name, &st.DBSig, &st.HistSig) == nil {
 			out[id] = st
 		}
 	}
@@ -144,9 +162,10 @@ func (s *Service) loadSyncedCallsLocked() map[string]callSyncState {
 func (s *Service) saveCallStatesLocked(changed map[string]callSyncState) {
 	for id, st := range changed {
 		_, _ = s.db.Exec(
-			`INSERT INTO synced_calls(id, db_synced_at, history_synced_at, name) VALUES (?1, ?2, ?3, ?4)
-			 ON CONFLICT(id) DO UPDATE SET db_synced_at = excluded.db_synced_at, history_synced_at = excluded.history_synced_at, name = excluded.name`,
-			id, st.DBAt, st.HistAt, st.Name,
+			`INSERT INTO synced_calls(id, db_synced_at, history_synced_at, name, db_sig, hist_sig) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+			 ON CONFLICT(id) DO UPDATE SET db_synced_at = excluded.db_synced_at, history_synced_at = excluded.history_synced_at,
+			   name = excluded.name, db_sig = excluded.db_sig, hist_sig = excluded.hist_sig`,
+			id, st.DBAt, st.HistAt, st.Name, st.DBSig, st.HistSig,
 		)
 	}
 }
@@ -357,11 +376,15 @@ func (s *Service) syncCallsLocked() {
 	var pendingDB []localCall
 	var pendingHist []localCall
 	for _, c := range calls {
+		if !callShareable(c) {
+			continue
+		}
 		st := states[c.ID]
-		if st.DBAt == 0 || st.Name != strings.TrimSpace(c.Name) {
+		sig := callSyncSig(c)
+		if st.DBAt == 0 || st.DBSig != sig {
 			pendingDB = append(pendingDB, c)
 		}
-		if st.HistAt == 0 && strings.TrimSpace(c.Phone) != "" {
+		if strings.TrimSpace(c.Phone) != "" && (st.HistAt == 0 || st.HistSig != sig) {
 			pendingHist = append(pendingHist, c)
 		}
 	}
@@ -378,6 +401,7 @@ func (s *Service) syncCallsLocked() {
 			st := getState(c.ID)
 			st.DBAt = now
 			st.Name = strings.TrimSpace(c.Name)
+			st.DBSig = callSyncSig(c)
 			changed[c.ID] = st
 		}
 	}
@@ -403,6 +427,8 @@ func (s *Service) syncCallsLocked() {
 				}
 				st := getState(c.ID)
 				st.HistAt = now
+				st.Name = strings.TrimSpace(c.Name)
+				st.HistSig = callSyncSig(c)
 				changed[c.ID] = st
 			}
 		}

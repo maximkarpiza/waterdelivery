@@ -5736,7 +5736,11 @@ function fmtDateTime(ms: number) {
                   <span
                     class="pill"
                     :class="c.type === 'missed' ? 'warn' : 'ok'"
-                    >{{ callTypeLabel(c.type) }}</span
+                    >{{
+                      c.type === "missed" && c.processed
+                        ? "заказ принят"
+                        : callTypeLabel(c.type)
+                    }}</span
                   >
                 </td>
                 <td>{{ c.durationSec ? c.durationSec + " с" : "—" }}</td>

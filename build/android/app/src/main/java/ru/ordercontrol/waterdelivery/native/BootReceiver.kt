@@ -19,6 +19,7 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 CallStore.catchUp(app, 24 * 7)
                 CallStore.refreshNames(app)
+                SyncScheduler.scheduleCallOrder(app)
             } catch (_: Exception) {
             }
         }.start()
