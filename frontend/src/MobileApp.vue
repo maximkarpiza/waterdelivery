@@ -947,6 +947,75 @@ const orderForm = reactive<AnyObj>({
 const editingOrder = ref<AnyObj | null>(null);
 const editingDraftId = ref("");
 const keepFormPhone = ref(false);
+const showDistrictSuggest = ref(false);
+const deliveryDateInput = ref<HTMLInputElement | null>(null);
+const districtSuggestions = computed<string[]>(() => {
+  const q = normAddr(String(orderForm.district || ""));
+  const names = Array.from(
+    new Set(
+      districts.value
+        .map((d: AnyObj) => String(d.name || "").trim())
+        .filter(Boolean),
+    ),
+  );
+  if (!q) return names.slice(0, 8);
+  return names.filter((n) => normAddr(n).includes(q)).slice(0, 8);
+});
+const DELIVERY_WEEKDAYS = [
+  "Воскресенье",
+  "Понедельник",
+  "Вторник",
+  "Среда",
+  "Четверг",
+  "Пятница",
+  "Суббота",
+];
+const quickDeliveryOptions = computed<
+  { date: string; label: string; weekday: string }[]
+>(() => {
+  const base = todayStr();
+  const labels = ["Сегодня", "Завтра", "Послезавтра"];
+  const out: { date: string; label: string; weekday: string }[] = [];
+  let prev = "";
+  for (let i = 0; i < 3; i++) {
+    const nominal = addDays(base, i);
+    let date = workday(nominal);
+    if (prev && date <= prev) date = workday(addDays(prev, 1));
+    prev = date;
+    const weekday = DELIVERY_WEEKDAYS[parseDate(date).getDay()] || "";
+    out.push({
+      date,
+      weekday,
+      label: date !== nominal ? weekday : labels[i],
+    });
+  }
+  return out;
+});
+const quickDeliveryDates = computed(() =>
+  quickDeliveryOptions.value.map((o) => o.date),
+);
+function pickDistrict(name: string) {
+  orderForm.district = name;
+  showDistrictSuggest.value = false;
+}
+function openDeliveryCalendar() {
+  const el = deliveryDateInput.value;
+  if (!el) return;
+  try {
+    const anyEl = el as any;
+    if (typeof anyEl.showPicker === "function") {
+      anyEl.showPicker();
+      return;
+    }
+  } catch {
+    /* fallback ниже */
+  }
+  el.focus();
+  el.click();
+}
+function onDeliveryDatePicked() {
+  orderForm.deliveryDate = workday(orderForm.deliveryDate || todayStr());
+}
 
 function recalcForm() {
   const b = Math.max(0, Math.round(Number(orderForm.bottles) || 0));
@@ -3647,46 +3716,30 @@ onUnmounted(() => {
           <div class="m-form-grid">
             <div>
               <label class="m-label">Район</label>
-              <input
-                v-model="orderForm.district"
-                class="m-input"
-                placeholder="Район"
-              />
-            </div>
-            <div>
-              <label class="m-label">Телефон</label>
-              <input
-                v-model="orderForm.phone"
-                class="m-input"
-                inputmode="tel"
-                placeholder="+7…"
-                @input="keepFormPhone = true"
-              />
-              <div v-if="lastCallForOrderForm" class="m-last-call">
-                <span>
-                  Последний звонок:
-                  <b>{{ lastCallForOrderForm.phone || "скрытый номер" }}</b>
-                  <template v-if="lastCallForOrderForm.name">
-                    · {{ lastCallForOrderForm.name }}</template
-                  >
-                  · {{ fmtCallTime(lastCallForOrderForm.incomingAt) }}
-                </span>
-                <button
-                  v-if="lastCallForOrderForm.phone"
-                  class="m-btn small soft"
-                  @click.stop="dialPhone(lastCallForOrderForm.phone)"
+              <div class="m-addr-wrap">
+                <input
+                  v-model="orderForm.district"
+                  class="m-input"
+                  placeholder="Начните вводить район…"
+                  @focus="showDistrictSuggest = true"
+                  @input="showDistrictSuggest = true"
+                  @blur="showDistrictSuggest = false"
+                />
+                <div
+                  v-if="showDistrictSuggest && districtSuggestions.length"
+                  class="m-suggest"
                 >
-                  Позвонить
-                </button>
+                  <button
+                    v-for="name in districtSuggestions"
+                    :key="name"
+                    type="button"
+                    class="m-suggest-row"
+                    @mousedown.prevent="pickDistrict(name)"
+                  >
+                    <b>{{ name }}</b>
+                  </button>
+                </div>
               </div>
-            </div>
-            <div>
-              <label class="m-label">День доставки</label>
-              <input
-                v-model="orderForm.deliveryDate"
-                type="date"
-                class="m-input"
-              />
             </div>
             <div>
               <label class="m-label">Курьер</label>
@@ -3697,6 +3750,45 @@ onUnmounted(() => {
                 </option>
               </select>
             </div>
+          </div>
+          <label class="m-label">День доставки</label>
+          <div class="m-date-quick">
+            <button
+              v-for="opt in quickDeliveryOptions"
+              :key="opt.date"
+              type="button"
+              class="m-date-quick-btn"
+              :class="{ on: orderForm.deliveryDate === opt.date }"
+              :title="`${fmtDateRu(opt.date)} · ${opt.weekday}`"
+              @click="orderForm.deliveryDate = opt.date"
+            >
+              {{ opt.label }}
+            </button>
+            <button
+              type="button"
+              class="m-date-quick-btn m-date-cal-btn"
+              :class="{
+                on: !quickDeliveryDates.includes(orderForm.deliveryDate),
+              }"
+              title="Выбрать дату в календаре"
+              aria-label="Выбрать дату в календаре"
+              @click="openDeliveryCalendar"
+            >
+              📅
+            </button>
+          </div>
+          <input
+            ref="deliveryDateInput"
+            v-model="orderForm.deliveryDate"
+            type="date"
+            class="m-date-native"
+            tabindex="-1"
+            aria-hidden="true"
+            @change="onDeliveryDatePicked"
+          />
+          <div class="m-date-selected">
+            Выбрано: {{ fmtDateRu(orderForm.deliveryDate) }} ·
+            {{ weekdayLabel(orderForm.deliveryDate) }}
           </div>
           <label class="m-label">Количество бутылей</label>
           <div class="m-stepper">
@@ -3795,6 +3887,31 @@ onUnmounted(() => {
             class="m-input"
             placeholder="подъезд, этаж, что учесть…"
           />
+          <label class="m-label">Телефон</label>
+          <input
+            v-model="orderForm.phone"
+            class="m-input"
+            inputmode="tel"
+            placeholder="+7…"
+            @input="keepFormPhone = true"
+          />
+          <div v-if="lastCallForOrderForm" class="m-last-call">
+            <span>
+              Последний звонок:
+              <b>{{ lastCallForOrderForm.phone || "скрытый номер" }}</b>
+              <template v-if="lastCallForOrderForm.name">
+                · {{ lastCallForOrderForm.name }}</template
+              >
+              · {{ fmtCallTime(lastCallForOrderForm.incomingAt) }}
+            </span>
+            <button
+              v-if="lastCallForOrderForm.phone"
+              class="m-btn small soft"
+              @click.stop="dialPhone(lastCallForOrderForm.phone)"
+            >
+              Позвонить
+            </button>
+          </div>
           <button
             class="m-btn primary wide"
             style="margin-top: 12px"
