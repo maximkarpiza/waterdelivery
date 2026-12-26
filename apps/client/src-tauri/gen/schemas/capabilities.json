@@ -1,1 +1,0 @@
-{"default":{"identifier":"default","description":"Основные разрешения окна","local":true,"windows":["main"],"permissions":["core:default"]},"desktop-updater":{"identifier":"desktop-updater","description":"Автообновление Windows через GitHub Releases","local":true,"windows":["main"],"permissions":["updater:default","process:allow-restart"],"platforms":["windows","macOS","linux"]}}

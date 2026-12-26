@@ -1,47 +1,37 @@
-# Правила для агентов в waterdelivery-rs
+# Правила для агентов в waterdelivery (Go + Wails 3)
 
-Проект: сервис автоматизации фирмы по доставке воды. Rust + Tauri 2 (Windows и Android), облачная БД Amvera Managed PostgreSQL без API-сервера, офлайн-копия на клиенте.
+Проект: сервис автоматизации фирмы по доставке воды. Единая кодовая база на Go + Wails 3 для Windows и Android; облачная БД — Amvera Managed PostgreSQL, собственного API-сервера нет.
 
-## Документация (обязательное правило)
+## Документация (обязательно)
 
-- Любое изменение требований, архитектуры, SQL-функций/схемы БД, модулей, поведения, сборки или релизов фиксировать в `docs/` вместе с кодом.
-- При добавлении модуля/экрана/команды описывать его в документации; при удалении — убирать устаревшие сведения.
-- Документация должна соответствовать фактическому коду: команды, имена функций, таблиц, полей и файлов проверять по коду.
-- Оглавление — `docs/README.md`.
+- Любое изменение поведения, API-вызовов БД, схемы, модулей, сборки или релизов фиксировать в `docs/` вместе с кодом.
+- `docs/README.md` — оглавление; `docs/architecture.md` — архитектура и потоки данных; `docs/database.md` — БД и функции `api.*`; `docs/client.md` — клиент Windows/Android; `docs/development.md` — сборка и запуск; `docs/migration.md` — история перехода; `docs/security.md` — безопасность; `docs/design.md` — дизайн.
 
-## Сборка и проверки после изменений
+## Структура
 
-- Ядро/серверная часть: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` (по возможности).
-- Клиент: `npm run build` в `apps/client` (проверка фронтенда) и `cargo build -p waterdelivery-client`.
-- Android-сборка: `npx tauri android build --debug --apk --target aarch64` (из `apps/client`).
-- Изменения схемы БД — только новой миграцией `migrations/NNNN_*.sql`; применять `wd-admin migrate`.
+- `main.go` — запуск Wails 3 (окно Windows и Android-активность).
+- `service.go` — сервис Wails: SQLite-кэш `client_state.db`, синхронизация с PostgreSQL через `pgx`, методы для фронтенда.
+- `routing.go`, `geo.go` — планировщик маршрута, геокодер (Geoapify → Nominatim) и OSRM.
+- `android_sync.go` — JNI-функция фоновой синхронизации для WorkManager.
+- `frontend/` — Vue 3 + TypeScript + Vite + Tailwind CSS (десктоп и мобильный интерфейс).
+- `build/` — Wails-конфигурация сборки, включая Android-проект Wails и Kotlin-натив (звонки, уведомления, виджеты, обновление APK).
+- `migrations/` — SQL-миграции облачной БД (применены в Amvera).
+- `scripts/gen-db-url.ps1` — генерация локального `db_url_local.go` со строкой подключения `wd_client` (файл в `.gitignore`).
 
-## Релиз и обновление установленного приложения (обязательно после каждого изменения и отправки)
+## Сборка после изменений
 
-После каждого изменения кода/интерфейса и перед `git push` (или сразу после отправки — не оставлять на потом) обязательно:
-
-1. Поднять `PATCH`-версию **везде**: `Cargo.toml` (workspace), `apps/client/package.json`, `apps/client/src-tauri/tauri.conf.json`, `apps/client/package-lock.json` (`npm install --package-lock-only`), `docs/development.md`.
-2. Собрать и опубликовать Windows-релиз через `scripts/publish-release.ps1 -Version <версия> -Notes "..."` (или `-SkipBuild` после ручной сборки с ключом подписи) — обновляются установщик, подпись и `latest.json` на GitHub Releases.
-3. Обновить установленное приложение на этом ПК: запустить новый `target\release\bundle\nsis\WaterDelivery_<версия>_x64-setup.exe` с ключом `/S` (ставится в `%LOCALAPPDATA%\WaterDelivery`) и проверить запуск/версию.
-4. Собрать Android debug APK актуальной версии и установить на эмулятор/подключённое устройство (`adb install -r ...`), проверить запуск.
-5. Закоммитить изменения, запушить `main` и тег `v<версия>` в `origin` (`maximkarpiza/waterdelivery`).
-6. Обновить `docs/migration.md` (что сделано) и при необходимости `docs/development.md`.
-
-Секреты и ключ подписи берутся из `~/.config/waterdelivery/amvera-pg.json` и `tauri-updater.key`; в репозиторий их не добавлять.
-
-## Секреты
-
-- Пароли БД, токены, ключи геокодера — только в переменных окружения или вне репозитория (`~/.config/waterdelivery/`). Не коммитить и не печатать в ответах.
-- Роль приложения `wd_client` не имеет доступа к таблицам, только `EXECUTE` на `api.*`.
+- Go: `go build .` (Windows), `go test .`.
+- Фронтенд: `cd frontend; npm run build`.
+- Windows: `wails3 task windows:build` (или `wails3 build`), установщик — `wails3 task windows:package`.
+- Android: см. `docs/development.md` (компиляция `libwails.so` под NDK и `gradlew assembleDebug`).
+- После изменений обязательно собирать затронутую платформу.
 
 ## Версия
 
-- Версия `MAJOR.MINOR.PATCH`; каждое изменение увеличивает `PATCH` на 1; при достижении 100 — `MINOR` +1, `PATCH` = 0.
-- Текущая версия ядра/клиента — `0.1.20`.
+- Формат `MAJOR.MINOR.PATCH`; каждое изменение увеличивает `PATCH` на 1; при 100 → `MINOR+1`, `PATCH=0`.
+- Версия хранится в `build/config.yml`, `build/android/app/build.gradle` и `docs/development.md`.
 
-## Архитектурные ограничения
+## Секреты
 
-- Собственного API-сервера нет: клиенты работают с PostgreSQL напрямую через функции `api.*` (`SECURITY DEFINER`).
-- Вся бизнес-логика ядра — в Rust (`crates/domain`), серверные проверки прав и синхронизация — в SQL (`migrations/`).
-- Офлайн-копия и очередь мутаций (outbox) обязательны.
-- Android-натив (перехват звонков, контакты, уведомления, фон, виджеты, обновление APK) переносится в Kotlin-плагины Tauri Mobile.
+- `~/.config/waterdelivery/amvera-pg.json` — строка подключения `wd_client`, пароли, ключи. В git не коммитить; `db_url_local.go` в `.gitignore`.
+- Роль `wd_client` не имеет доступа к таблицам, только `EXECUTE` на `api.*`.

@@ -1,0 +1,17 @@
+{
+	"fixed": {
+		"file_version": "0.2.5",
+		"product_version": "0.2.5"
+	},
+	"info": {
+		"0409": {
+			"FileVersion": "0.2.5",
+			"ProductVersion": "0.2.5",
+			"CompanyName": "WaterDelivery",
+			"FileDescription": "Заказы воды - рабочее место диспетчера",
+			"LegalCopyright": "(c) 2026, WaterDelivery",
+			"ProductName": "WaterDelivery",
+			"Comments": "WaterDelivery"
+		}
+	}
+}

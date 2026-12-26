@@ -1,12 +1,12 @@
-# Документация WaterDelivery (Rust + Tauri)
+# Документация WaterDelivery (Go + Wails 3)
 
-| Документ                                             | Содержание                                                                                                |
-| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| [architecture.md](architecture.md)                   | Целевая архитектура, компоненты, потоки данных, синхронизация, роли, бизнес-правила.                      |
-| [database.md](database.md)                           | Облачная БД Amvera PostgreSQL: схема, функции `api.*`, права, миграции, бэкапы, подключение.              |
-| [client.md](client.md)                               | Tauri-клиент Windows/Android: структура, команды, локальная SQLite и outbox, экраны, план Android-натива. |
-| [development.md](development.md)                     | Тулчейн, переменные окружения, команды сборки/тестов, секреты, релизы.                                    |
-| [security.md](security.md)                           | Защита БД и клиентов, роли, риски прямого доступа, 152-ФЗ.                                                |
-| [migration.md](migration.md)                         | План и ход перехода со старой кодовой базы, что сделано и что дальше.                                     |
-| [idea.md](idea.md), [tech-task.md](tech-task.md)     | Исходные требования и идеи заказчика (перенесены из старого проекта).                                     |
-| [design.md](design.md), [mockups.html](mockups.html) | Дизайн-система и интерактивные макеты.                                                                    |
+| Документ                                             | Содержание                                                                                       |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| [architecture.md](architecture.md)                   | Архитектура Go + Wails 3, компоненты, потоки данных, синхронизация, роли, бизнес-правила.        |
+| [database.md](database.md)                           | Облачная БД Amvera PostgreSQL: схема, функции `api.*`, права, миграции, бэкапы, подключение.     |
+| [client.md](client.md)                               | Клиент Windows/Android: Wails-сервис, локальный SQLite `client_state.db`, экраны, Android-натив. |
+| [development.md](development.md)                     | Тулчейн, окружение, сборка Windows/Android, тесты, релизы.                                       |
+| [security.md](security.md)                           | Защита БД и клиентов, роли, риски прямого доступа, 152-ФЗ.                                       |
+| [migration.md](migration.md)                         | История перехода (SQLite → PostgreSQL, Rust/Tauri → Go/Wails).                                   |
+| [idea.md](idea.md), [tech-task.md](tech-task.md)     | Исходные требования и идеи заказчика.                                                            |
+| [design.md](design.md), [mockups.html](mockups.html) | Дизайн-система и интерактивные макеты.                                                           |

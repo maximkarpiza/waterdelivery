@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="wails_blue">#3574D4</color>
+    <color name="wails_blue_dark">#2C5FB8</color>
+    <color name="wails_background">#1B2636</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+
+    <color name="widget_calm_text">#FF1B5E20</color>
+    <color name="widget_alert_text">#FFB71C1C</color>
+    <color name="widget_calm_muted">#991B5E20</color>
+    <color name="widget_alert_muted">#99B71C1C</color>
+    <color name="widget_answered_text">#FF2E7D32</color>
+    <color name="widget_missed_text">#FFC62828</color>
+
+    <color name="ic_launcher_background">#FF2A75C5</color>
+</resources>

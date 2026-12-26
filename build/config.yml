@@ -1,0 +1,65 @@
+# This file contains the configuration for this project.
+# When you update `info` or `fileAssociations`, run `wails3 task common:update:build-assets` to update the assets.
+# Note that this will overwrite any changes you have made to the assets.
+version: "3"
+
+# This information is used to generate the build assets.
+info:
+  companyName: "WaterDelivery" # The name of the company
+  productName: "WaterDelivery" # The name of the application
+  productIdentifier: "ru.ordercontrol.waterdelivery" # The unique product identifier
+  description: "Заказы воды - рабочее место диспетчера" # The application description
+  copyright: "(c) 2026, WaterDelivery" # Copyright text
+  comments: "WaterDelivery" # Comments
+  version: "0.2.63" # The application version
+
+# iOS build configuration (uncomment to customise iOS project generation)
+# Note: Keys under `ios` OVERRIDE values under `info` when set.
+# ios:
+#   # The bundle identifier used in the generated Xcode project
+#   bundleID: "com.mycompany.myproduct"
+#   # The display name shown under the app icon
+#   displayName: "My Product"
+#   # The app version to embed in Info.plist
+#   version: "0.0.1"
+#   # The company/organisation name used for project settings
+#   company: "My Company"
+#   # Additional comments to embed in Android manifest metadata
+#   comments: "Some Product Comments"
+
+# Dev mode configuration
+dev_mode:
+  root_path: .
+  log_level: warn
+  debounce: 1000
+  ignore:
+    dir:
+      - .git
+      - node_modules
+      - frontend
+      - bin
+    file:
+      - .DS_Store
+      - .gitignore
+      - .gitkeep
+      - "*_test.go"
+    watched_extension:
+      - "*.go"
+      - "*.js"
+      - "*.ts"
+    git_ignore: true
+  executes:
+    - cmd: wails3 build DEV=true
+      type: blocking
+    - cmd: wails3 task common:dev:frontend
+      type: background
+    - cmd: wails3 task run
+      type: primary
+      exit_policy: shutdown
+
+# File Associations
+fileAssociations:
+
+# Other data
+other:
+  - name: My Other Data

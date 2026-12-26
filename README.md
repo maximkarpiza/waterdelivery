@@ -1,35 +1,41 @@
-# WaterDelivery (Rust + Tauri + Amvera PostgreSQL)
+# WaterDelivery (Go + Wails 3 + Amvera PostgreSQL)
 
-Новая кодовая база сервиса автоматизации фирмы по доставке воды: единое приложение на Rust + Tauri 2 для Windows и Android, облачная БД Amvera Managed PostgreSQL без собственного API-сервера, офлайн-копия базы на клиенте.
-
-Старая кодовая база (Go + Wails 3 + Kotlin/Compose) заменяется; локальный архив: `~/.config/waterdelivery/archive/waterdelivery-go-2026-12-22.bundle` и `.zip`.
+Единое настольное и мобильное приложение для автоматизации доставки воды: Windows и Android из одной кодовой базы Go + Wails 3. Клиенты работают напрямую с облачной PostgreSQL (Amvera, `msk1`) через функции `api.*`, с локальной офлайн-копией и очередью мутаций в SQLite.
 
 ## Структура
 
 ```
-crates/
-  model/     serde-модели: пользователи, заказы, адреса, справочники, снимок
-  domain/    бизнес-правила: цены, тарифы, залог, касса, зарплата, рабочие дни
-  sync/      слияние снимка, last-write-wins, локальное применение мутаций
-  db/        вызовы api.* PostgreSQL (sqlx), миграции
-  admin/     CLI wd-admin: миграции, роли, пароль админа, импорт SQLite → PostgreSQL
-migrations/  SQL-схема PostgreSQL и функции api.* (PL/pgSQL)
-apps/client/ Tauri 2-приложение (Vue 3 + TypeScript, адаптация фронтенда десктопа)
-docs/        документация проекта
+main.go            запуск Wails 3 (Windows / Android)
+service.go         сервис синхронизации: client_state.db, pgx, методы для UI
+routing.go, geo.go планировщик маршрутов, геокод (Geoapify/Nominatim), OSRM, TSP
+android_sync.go    JNI-синхронизация для фонового WorkManager (Android)
+frontend/          Vue 3 + TypeScript + Vite + Tailwind CSS
+build/             конфиги Wails, Windows NSIS, Android Gradle + Kotlin-натив
+migrations/        SQL-миграции и функции api.* для PostgreSQL
+docs/              документация
+scripts/           вспомогательные скрипты (генерация строки БД)
 ```
 
 ## Документация
 
-Оглавление — [docs/README.md](docs/README.md). Кратко: [архитектура](docs/architecture.md), [БД и RPC](docs/database.md), [клиент](docs/client.md), [разработка](docs/development.md), [безопасность](docs/security.md), [ход миграции](docs/migration.md).
+Начните с [docs/README.md](docs/README.md): архитектура, база данных, клиент Windows/Android, разработка, безопасность, миграция.
 
 ## Быстрый старт
 
-Требуются Rust (stable, MSVC), Node.js 20+, PostgreSQL-клиент (`psql`, `pg_dump`) для бэкапов, переменные окружения с доступом к БД Amvera (см. [docs/development.md](docs/development.md)). Секреты не хранятся в репозитории.
-
 ```powershell
-cargo test --workspace              # unit-тесты ядра
-cargo run -p wd-admin -- migrate    # применить миграции (DATABASE_URL — роль postgres)
-cargo build -p waterdelivery-client # Windows-приложение
+# строка подключения облачной БД (wd_client) в локальный db_url_local.go
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\gen-db-url.ps1
+
+# фронтенд
+cd frontend
+npm install
+npm run build
+cd ..
+
+# Windows-сборка
+wails3 task windows:build
+
+# Android (эмулятор x86_64) — подробнее в docs/development.md
 ```
 
-Подробности запуска и сборки — [docs/development.md](docs/development.md).
+Секреты (`~/.config/waterdelivery/amvera-pg.json`) не коммитятся.
