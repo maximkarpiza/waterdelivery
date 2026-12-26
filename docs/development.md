@@ -81,11 +81,11 @@ $env:ANDROID_HOME = 'C:\Android\sdk'; $env:ANDROID_SDK_ROOT = 'C:\Android\sdk'
 $env:JAVA_HOME = 'C:\Program Files\Microsoft\jdk-21.0.12.101-hotspot'
 cd build\android
 .\gradlew.bat assembleDebug --no-daemon
-# APK: app\build\outputs\apk\debug\WaterDelivery-0.2.74.apk
+# APK: app\build\outputs\apk\debug\WaterDelivery-0.2.75.apk
 
 # 4. Установка в эмулятор (чистая установка со сбросом старых данных)
 adb uninstall ru.ordercontrol.waterdelivery
-adb install app\build\outputs\apk\debug\WaterDelivery-0.2.74.apk
+adb install app\build\outputs\apk\debug\WaterDelivery-0.2.75.apk
 adb shell am start -W -n ru.ordercontrol.waterdelivery/com.wails.app.MainActivity
 ```
 
@@ -115,8 +115,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Notes
 
 ## Версии
 
-- Версия клиента Windows хранится в `build/config.yml` (`info.version`), сейчас `0.2.74`.
-- Android: `build/android/app/build.gradle` (`versionName = "0.2.74"`, `versionCode = 75`).
+- Версия клиента Windows хранится в `build/config.yml` (`info.version`), сейчас `0.2.75`.
+- Android: `build/android/app/build.gradle` (`versionName = "0.2.75"`, `versionCode = 76`).
 - Правило: `MAJOR.MINOR.PATCH`, каждое изменение +1 к `PATCH`; при 100 → `MINOR+1`, `PATCH=0`.
 
 ## Тесты

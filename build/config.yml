@@ -11,7 +11,7 @@ info:
   description: "Заказы воды - рабочее место диспетчера" # The application description
   copyright: "(c) 2026, WaterDelivery" # Copyright text
   comments: "WaterDelivery" # Comments
-  version: "0.2.74" # The application version
+  version: "0.2.75" # The application version
 
 # iOS build configuration (uncomment to customise iOS project generation)
 # Note: Keys under `ios` OVERRIDE values under `info` when set.

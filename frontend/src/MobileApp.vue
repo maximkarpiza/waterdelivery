@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  watch,
+} from "vue";
 import * as Svc from "./service";
 import { onSnapshotApplied } from "./native";
 import WaitDots from "./WaitDots.vue";
@@ -948,6 +956,44 @@ const editingOrder = ref<AnyObj | null>(null);
 const editingDraftId = ref("");
 const keepFormPhone = ref(false);
 const deliveryDateInput = ref<HTMLInputElement | null>(null);
+const bottleButtonsRow = ref<HTMLElement | null>(null);
+const bottleButtonCount = ref(7);
+let bottleButtonsObserver: ResizeObserver | null = null;
+function measureBottleButtons() {
+  const el = bottleButtonsRow.value;
+  const width = el?.clientWidth || 0;
+  if (width <= 0) return;
+  const gap = 6;
+  const minWidth = 34;
+  bottleButtonCount.value = Math.max(
+    1,
+    Math.floor((width + gap) / (minWidth + gap)),
+  );
+}
+const mobileBottleButtons = computed(() =>
+  Array.from({ length: bottleButtonCount.value }, (_, i) => i + 1),
+);
+async function connectBottleButtonsObserver() {
+  await nextTick();
+  const el = bottleButtonsRow.value;
+  if (!el) return;
+  if (typeof ResizeObserver === "undefined") {
+    measureBottleButtons();
+    return;
+  }
+  bottleButtonsObserver?.disconnect();
+  bottleButtonsObserver = new ResizeObserver(measureBottleButtons);
+  bottleButtonsObserver.observe(el);
+  measureBottleButtons();
+}
+watch(sheet, (v) => {
+  if (v === "new") {
+    void connectBottleButtonsObserver();
+  } else {
+    bottleButtonsObserver?.disconnect();
+    bottleButtonsObserver = null;
+  }
+});
 const DELIVERY_WEEKDAYS = [
   "Воскресенье",
   "Понедельник",
@@ -2314,6 +2360,8 @@ onUnmounted(() => {
   if (timer) window.clearInterval(timer);
   if (toastTimer) window.clearTimeout(toastTimer);
   if (stateCacheTimer) window.clearTimeout(stateCacheTimer);
+  bottleButtonsObserver?.disconnect();
+  bottleButtonsObserver = null;
   window.removeEventListener("pagehide", writeStateCacheNow);
   darkMedia?.removeEventListener?.("change", onSystemThemeChange);
 });
@@ -3768,33 +3816,31 @@ onUnmounted(() => {
             {{ weekdayLabel(orderForm.deliveryDate) }}
           </div>
           <label class="m-label">Количество бутылей</label>
-          <div class="m-stepper">
+          <div ref="bottleButtonsRow" class="m-bottle-btns">
             <button
-              class="m-step-btn"
+              v-for="n in mobileBottleButtons"
+              :key="n"
+              type="button"
+              class="m-bottle-btn"
+              :class="{ on: Number(orderForm.bottles) === n }"
               @click="
-                orderForm.bottles = Math.max(0, Number(orderForm.bottles) - 1);
+                orderForm.bottles = n;
                 recalcForm();
               "
             >
-              −
+              {{ n }}
             </button>
+          </div>
+          <div class="m-bottle-input-row">
             <input
               v-model.number="orderForm.bottles"
               type="number"
-              min="0"
-              class="m-step-input"
+              min="1"
+              class="m-input m-bottle-edit"
+              aria-label="Количество бутылей"
               @input="recalcForm"
             />
-            <button
-              class="m-step-btn"
-              @click="
-                orderForm.bottles = Number(orderForm.bottles) + 1;
-                recalcForm();
-              "
-            >
-              +
-            </button>
-            <label class="m-check-inline">
+            <label class="m-check-inline m-bottle-exchange">
               <input
                 type="checkbox"
                 :checked="orderForm.kind === 'exchange'"
@@ -3807,6 +3853,15 @@ onUnmounted(() => {
               />
               Обмен
             </label>
+            <select
+              v-model="orderForm.payment"
+              class="m-input m-bottle-pay"
+              aria-label="Тип оплаты"
+            >
+              <option value="cash">Наличные</option>
+              <option value="cashless">Безнал</option>
+              <option value="terminal">Терминал</option>
+            </select>
           </div>
           <div class="m-form-grid">
             <div>
@@ -3832,14 +3887,6 @@ onUnmounted(() => {
                 class="m-input"
                 @input="recalcForm"
               />
-            </div>
-            <div>
-              <label class="m-label">Оплата</label>
-              <select v-model="orderForm.payment" class="m-input">
-                <option value="cash">Наличные</option>
-                <option value="cashless">Безнал</option>
-                <option value="terminal">Терминал</option>
-              </select>
             </div>
             <div>
               <label class="m-label">Цена за 1 бутыль (пусто — тариф)</label>

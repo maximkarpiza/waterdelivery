@@ -891,6 +891,67 @@ button {
   width: 20px;
   height: 20px;
 }
+.m-bottle-btns {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.m-bottle-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--m-line);
+  border-radius: 10px;
+  background: var(--m-surface);
+  color: var(--m-ink-2);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+}
+.m-bottle-btn.on {
+  background: var(--m-accent);
+  border-color: var(--m-accent);
+  color: #fff;
+}
+.m-bottle-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.m-bottle-input-row .m-input {
+  margin-top: 0;
+}
+.m-bottle-edit {
+  flex: 0 0 66px;
+  width: 66px;
+  min-width: 0;
+  padding-left: 4px;
+  padding-right: 4px;
+  text-align: center;
+  font-weight: 700;
+}
+.m-bottle-exchange {
+  margin-left: 0;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  gap: 6px;
+  font-size: 13px;
+}
+.m-bottle-exchange input {
+  width: 18px;
+  height: 18px;
+}
+.m-bottle-pay {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-left: 8px;
+  padding-right: 4px;
+  font-size: 13px;
+}
 
 .m-nav {
   position: fixed;
