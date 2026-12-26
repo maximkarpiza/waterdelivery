@@ -11,6 +11,7 @@ import {
 import * as Svc from "./service";
 import { onSnapshotApplied } from "./native";
 import WaitDots from "./WaitDots.vue";
+import MSelect from "./MSelect.vue";
 
 type AnyObj = Record<string, any>;
 
@@ -1083,6 +1084,44 @@ function clearPrice() {
   orderForm.pricePerBottle = null;
   recalcForm();
 }
+const PAYMENT_OPTIONS = [
+  { value: "cash", label: "Наличные" },
+  { value: "cashless", label: "Безнал" },
+  { value: "terminal", label: "Терминал" },
+];
+const dispatcherFilterOptions = computed(() =>
+  DISPATCHER_FILTERS.map((f) => ({ value: f.id, label: f.label })),
+);
+const dispatcherCourierOptions = computed(() => [
+  { value: "", label: "Все курьеры" },
+  ...couriers.value.map((c: AnyObj) => ({
+    value: String(c.id),
+    label: String(c.name || "Курьер"),
+  })),
+]);
+const districtSelectOptions = computed(() => {
+  const list = districts.value
+    .map((d: AnyObj) => String(d.name || "").trim())
+    .filter(Boolean)
+    .map((name: string) => ({ value: name, label: name }));
+  const cur = String(orderForm.district || "");
+  if (cur && !list.some((o) => o.value === cur)) {
+    list.push({ value: cur, label: cur });
+  }
+  return [{ value: "", label: "— не выбран —" }, ...list];
+});
+const orderCourierSelectOptions = computed(() => {
+  const list = couriers.value.map((c: AnyObj) => ({
+    value: String(c.id),
+    label: String(c.name || "Курьер"),
+  }));
+  const cur = String(orderForm.courierId || "");
+  if (cur && !list.some((o) => o.value === cur)) {
+    const u = users.value.find((x: AnyObj) => String(x.id) === cur);
+    list.push({ value: cur, label: String(u?.name || "Курьер") });
+  }
+  return [{ value: "", label: "Не назначен" }, ...list];
+});
 
 const ORDER_DEFAULT_FIELDS_M = [
   "phone",
@@ -2079,6 +2118,15 @@ const staffForm = reactive<AnyObj>({
   showKanban: true,
   courierId: "",
 });
+const staffCourierOptions = computed(() => [
+  { value: "", label: "—" },
+  ...couriers.value
+    .filter((c: AnyObj) => c.id !== staffForm.id)
+    .map((c: AnyObj) => ({
+      value: String(c.id),
+      label: String(c.name || "Курьер"),
+    })),
+]);
 async function openStaffForm(u: AnyObj | null = null) {
   if (!(await ensureAdminUnlocked())) return;
   staffEditing.value = !!u;
@@ -2606,27 +2654,22 @@ onUnmounted(() => {
           </button>
         </div>
         <div class="m-filters">
-          <select
+          <MSelect
             v-model="dispatcherFilter"
-            class="m-select"
+            class="m-dd-filter"
             :class="{ on: dispatcherFilter !== 'all' }"
+            variant="filter"
+            :options="dispatcherFilterOptions"
             aria-label="Фильтр по статусу"
-          >
-            <option v-for="f in DISPATCHER_FILTERS" :key="f.id" :value="f.id">
-              {{ f.label }}
-            </option>
-          </select>
-          <select
+          />
+          <MSelect
             v-model="dispatcherCourier"
-            class="m-select"
+            class="m-dd-filter"
             :class="{ on: !!dispatcherCourier }"
+            variant="filter"
+            :options="dispatcherCourierOptions"
             aria-label="Фильтр по курьеру"
-          >
-            <option value="">Все курьеры</option>
-            <option v-for="c in couriers" :key="c.id" :value="c.id">
-              {{ c.name }}
-            </option>
-          </select>
+          />
         </div>
         <div class="m-row-actions">
           <button class="m-btn soft" @click="openCalls">☎ Звонки</button>
@@ -3646,11 +3689,11 @@ onUnmounted(() => {
               class="m-sheet-section"
             >
               <label class="m-label">Оплата</label>
-              <select v-model="activeOrder.payment" class="m-input">
-                <option value="cash">Наличные</option>
-                <option value="cashless">Безнал</option>
-                <option value="terminal">Терминал</option>
-              </select>
+              <MSelect
+                v-model="activeOrder.payment"
+                :options="PAYMENT_OPTIONS"
+                aria-label="Оплата"
+              />
               <label class="m-label">Примечание</label>
               <input
                 v-model="activeOrder.note"
@@ -3772,33 +3815,19 @@ onUnmounted(() => {
           <div class="m-form-grid">
             <div>
               <label class="m-label">Район</label>
-              <select v-model="orderForm.district" class="m-input">
-                <option value="">— не выбран —</option>
-                <option v-for="d in districts" :key="d.id" :value="d.name">
-                  {{ d.name }}
-                </option>
-                <option
-                  v-if="
-                    orderForm.district &&
-                    !districts.some(
-                      (d: AnyObj) =>
-                        String(d.name || '') === orderForm.district,
-                    )
-                  "
-                  :value="orderForm.district"
-                >
-                  {{ orderForm.district }}
-                </option>
-              </select>
+              <MSelect
+                v-model="orderForm.district"
+                :options="districtSelectOptions"
+                aria-label="Район"
+              />
             </div>
             <div>
               <label class="m-label">Курьер</label>
-              <select v-model="orderForm.courierId" class="m-input">
-                <option value="">Не назначен</option>
-                <option v-for="c in couriers" :key="c.id" :value="c.id">
-                  {{ c.name }}
-                </option>
-              </select>
+              <MSelect
+                v-model="orderForm.courierId"
+                :options="orderCourierSelectOptions"
+                aria-label="Курьер"
+              />
             </div>
           </div>
           <label class="m-label">День доставки</label>
@@ -3878,15 +3907,12 @@ onUnmounted(() => {
               />
               Обмен
             </label>
-            <select
+            <MSelect
               v-model="orderForm.payment"
-              class="m-input m-bottle-pay"
+              class="m-bottle-pay-dd"
+              :options="PAYMENT_OPTIONS"
               aria-label="Тип оплаты"
-            >
-              <option value="cash">Наличные</option>
-              <option value="cashless">Безнал</option>
-              <option value="terminal">Терминал</option>
-            </select>
+            />
           </div>
           <div class="m-form-grid">
             <div>
@@ -4217,18 +4243,11 @@ onUnmounted(() => {
           </label>
           <template v-if="staffForm.roles.includes('helper')">
             <label class="m-label">Помощник привязан к курьеру</label>
-            <select v-model="staffForm.courierId" class="m-input">
-              <option value="">—</option>
-              <option
-                v-for="c in couriers.filter(
-                  (x: AnyObj) => x.id !== staffForm.id,
-                )"
-                :key="c.id"
-                :value="c.id"
-              >
-                {{ c.name }}
-              </option>
-            </select>
+            <MSelect
+              v-model="staffForm.courierId"
+              :options="staffCourierOptions"
+              aria-label="Помощник привязан к курьеру"
+            />
           </template>
           <div class="m-btn-row">
             <button class="m-btn ghost grow" @click="closeSheet">Отмена</button>
