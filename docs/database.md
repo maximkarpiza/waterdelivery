@@ -133,6 +133,7 @@
 - `0011_batch_limit_setting.sql` — разрешает ключ `send_batch_size` в `app.apply_setting` (быстрый лимит показа заказов курьеру; пусто/0 — все заказы).
 - `0012_offline_sync.sql` — офлайн-синхронизация: схема `sync` (`users`, `tokens`, `ops`, `op_audience`, `order_index`, `snapshot`), функции `api.auth_login/logout/me/users/create_user/update_user/reset_access`, `api.sync_push/sync_pull/sync_snapshot_put`; `api.sync_calls` и `api.calls_since` переписаны под `sync.tokens` (таблица `app.calls` создаётся при отсутствии); перенос пользователей и начальный снимок из `app.*`. Применена в облаке вручную.
 - `0013_non_clients.sql` — `api.sync_push` разрешает настройки `non_clients` (постоянные «не клиенты», список последних 10 цифр номеров) и `non_clients_once` (разовые пропуски звонков). Применена в облаке вручную.
+- `0014_bridge_send_phone.sql` — `api.sync_push` разрешает настройку `bridge_send_phone` (отправлять телефон клиента в Google Таблицу; по умолчанию выключено). Применена в облаке вручную.
 
 ## ETL из текущей SQLite
 

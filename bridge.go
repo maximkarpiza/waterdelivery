@@ -1,5 +1,3 @@
-//go:build android
-
 package main
 
 import (
@@ -48,9 +46,17 @@ func sheetTabName(date string) string {
 	return fmt.Sprintf("%s.%s.%s", parts[2], parts[1], parts[0][2:])
 }
 
+func bridgeSettingBool(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on", "да":
+		return true
+	}
+	return false
+}
+
 // orderBridgeComment формирует комментарий строки таблицы в духе OrderControl:
-// примечание заказа, телефон (если ещё не указан в примечании), способ оплаты.
-func orderBridgeComment(o bridgeOrderRow) string {
+// примечание заказа, способ оплаты и (только при включённом переключателе) телефон.
+func orderBridgeComment(o bridgeOrderRow, sendPhone bool) string {
 	parts := make([]string, 0, 3)
 	switch strings.TrimSpace(o.Payment) {
 	case "cashless":
@@ -63,7 +69,7 @@ func orderBridgeComment(o bridgeOrderRow) string {
 		parts = append(parts, note)
 	}
 	phone := strings.TrimSpace(o.Phone)
-	if phone != "" && !strings.Contains(note, phone) {
+	if sendPhone && phone != "" && !strings.Contains(note, phone) {
 		parts = append(parts, "тел "+phone)
 	}
 	return strings.TrimSpace(strings.Join(parts, " "))
@@ -115,6 +121,7 @@ func bridgeOrders(snapshot json.RawMessage, orderIDs []string) {
 		District string `json:"district"`
 		OtherDay bool   `json:"otherDay"`
 	}
+	sendPhone := bridgeSettingBool(snap.Settings["bridge_send_phone"])
 	tabs := make(map[string][]sheetOrder)
 	for _, o := range snap.Orders {
 		if !wanted[o.ID] || o.Deleted || o.Status == "cancelled" || isSheetImportedOrder(o) {
@@ -131,7 +138,7 @@ func bridgeOrders(snapshot json.RawMessage, orderIDs []string) {
 		tabs[tab] = append(tabs[tab], sheetOrder{
 			Address:  addr,
 			Bottles:  o.Bottles,
-			Comment:  orderBridgeComment(o),
+			Comment:  orderBridgeComment(o, sendPhone),
 			District: o.District,
 			OtherDay: false,
 		})

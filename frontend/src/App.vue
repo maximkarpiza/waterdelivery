@@ -1983,6 +1983,7 @@ const settingsForm = reactive<AnyObj>({
   t1: 300,
   t2: 275,
   t3: 250,
+  bridgeSendPhone: false,
 });
 function numOr(v: any, def: number): number {
   const n = Number(v);
@@ -2000,6 +2001,11 @@ function fillSettingsForm() {
   settingsForm.t1 = tariffPerBottle(1) ?? 300;
   settingsForm.t2 = tariffPerBottle(2) ?? 275;
   settingsForm.t3 = tariffPerBottle(3) ?? 250;
+  settingsForm.bridgeSendPhone = ["1", "true", "yes", "on", "да"].includes(
+    String(s.bridge_send_phone || "")
+      .trim()
+      .toLowerCase(),
+  );
 }
 async function saveSettings() {
   if (settingsSaving.value) return;
@@ -2016,6 +2022,7 @@ async function saveSettings() {
       ["group_radius", String(Number(settingsForm.groupRadius) || 100)],
       ["geoapify_key", String(settingsForm.geoapifyKey || "").trim()],
       ["tariffs", tariffsVal],
+      ["bridge_send_phone", settingsForm.bridgeSendPhone ? "1" : "0"],
     ];
     if (isAdmin.value) {
       const curSettings = snapshot.value?.settings || {};
@@ -6098,6 +6105,19 @@ function fmtDateTime(ms: number) {
             </div>
             <p class="hint">
               Помогает точнее геокодировать адреса в авто-маршруте.
+            </p>
+          </section>
+
+          <section class="set-card">
+            <h3>Google Таблица</h3>
+            <label class="chk">
+              <input v-model="settingsForm.bridgeSendPhone" type="checkbox" />
+              Отправлять телефон клиента в таблицу
+            </label>
+            <p class="hint">
+              По умолчанию телефон не отправляется — в таблицу идут адрес,
+              бутыли, район, оплата и примечание. Включите, чтобы добавлять
+              телефон в комментарий строки.
             </p>
           </section>
 

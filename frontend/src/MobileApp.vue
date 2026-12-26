@@ -171,6 +171,37 @@ const couriers = computed<AnyObj[]>(() =>
 );
 const allOrders = computed<AnyObj[]>(() => nonDeleted(snap.value?.orders));
 const settings = computed<AnyObj>(() => snap.value?.settings || {});
+const bridgeSendPhone = computed(() =>
+  ["1", "true", "yes", "on", "да"].includes(
+    String(settings.value.bridge_send_phone || "")
+      .trim()
+      .toLowerCase(),
+  ),
+);
+async function toggleBridgeSendPhone(e: Event) {
+  const el = e.target as HTMLInputElement;
+  const checked = !!el.checked;
+  try {
+    applyState(
+      await Svc.Mutate(
+        "setting",
+        JSON.stringify({
+          key: "bridge_send_phone",
+          value: checked ? "1" : "0",
+          updatedAt: Date.now(),
+        }),
+      ),
+    );
+    showToast(
+      checked
+        ? "Телефон будет отправляться в таблицу"
+        : "Телефон не отправляется в таблицу",
+    );
+  } catch {
+    el.checked = !checked;
+    showToast("Не удалось сохранить настройку");
+  }
+}
 
 function todayStr() {
   const d = new Date();
@@ -478,12 +509,12 @@ async function doSync() {
 
 // ---------- Навигация ----------
 type TabId = "dispatcher" | "drafts" | "courier" | "cash" | "helper" | "more";
-const activeTab = ref<TabId>("dispatcher");
+const activeTab = ref<TabId>("drafts");
 const tabs = computed<{ id: TabId; label: string; icon: string }[]>(() => {
   const list: { id: TabId; label: string; icon: string }[] = [];
   if (isDispatcher.value) {
+    list.push({ id: "drafts", label: "Звонки", icon: "☎" });
     list.push({ id: "dispatcher", label: "Заказы", icon: "▤" });
-    list.push({ id: "drafts", label: "Черновики", icon: "✎" });
   }
   if (isCourier.value)
     list.push({ id: "courier", label: "Доставки", icon: "◉" });
@@ -494,9 +525,61 @@ const tabs = computed<{ id: TabId; label: string; icon: string }[]>(() => {
   return list;
 });
 const firstTab = computed<TabId>(() => tabs.value[0]?.id || "more");
-watch(firstTab, (t) => {
-  if (!tabs.value.some((x) => x.id === activeTab.value)) activeTab.value = t;
+function activeTabStorageKey(userId: string): string {
+  return `wd-active-tab:${userId || "default"}`;
+}
+function readSavedTab(userId: string): TabId | null {
+  try {
+    const raw = localStorage.getItem(activeTabStorageKey(userId));
+    if (
+      raw &&
+      ["dispatcher", "drafts", "courier", "cash", "helper", "more"].includes(
+        raw,
+      )
+    ) {
+      return raw as TabId;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+function saveActiveTab(tab: TabId) {
+  const uid = String(me.value?.id || "");
+  if (!uid) return;
+  try {
+    localStorage.setItem(activeTabStorageKey(uid), tab);
+  } catch {
+    /* ignore */
+  }
+}
+function applyStartupTab() {
+  const uid = String(me.value?.id || "");
+  const saved = uid ? readSavedTab(uid) : null;
+  if (saved && tabs.value.some((x) => x.id === saved)) {
+    activeTab.value = saved;
+  } else {
+    activeTab.value = firstTab.value;
+  }
+}
+watch(activeTab, (tab) => {
+  if (state.hasToken && me.value?.id && tabs.value.some((x) => x.id === tab)) {
+    saveActiveTab(tab);
+  }
 });
+watch(tabs, () => {
+  if (tabs.value.some((x) => x.id === activeTab.value)) return;
+  const uid = String(me.value?.id || "");
+  const saved = uid ? readSavedTab(uid) : null;
+  activeTab.value =
+    saved && tabs.value.some((x) => x.id === saved) ? saved : firstTab.value;
+});
+watch(
+  () => String(me.value?.id || ""),
+  (id) => {
+    if (id && state.hasToken) applyStartupTab();
+  },
+);
 
 // ---------- Заказы ----------
 type DispatcherFilter = "all" | "new" | "assigned" | "sent" | "delivered";
@@ -1341,7 +1424,7 @@ async function saveActiveOrderEdits() {
   }
 }
 
-// ---------- Черновики звонков ----------
+// ---------- Звонки (черновики звонков) ----------
 const callDrafts = computed<AnyObj[]>(() => {
   const list = state.callDrafts;
   return Array.isArray(list) ? list : [];
@@ -1353,9 +1436,9 @@ function hasDraft(id: unknown): boolean {
 function draftsWord(n: number): string {
   const m10 = n % 10;
   const m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return "черновик";
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "черновика";
-  return "черновиков";
+  if (m10 === 1 && m100 !== 11) return "звонок";
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "звонка";
+  return "звонков";
 }
 function openEditDraft(d: AnyObj) {
   openEditOrder(d);
@@ -1366,9 +1449,9 @@ async function saveDraftFromForm(data: AnyObj) {
   editingDraftId.value = "";
   try {
     applyState(await Svc.UpdateCallDraft(JSON.stringify(data)));
-    showToast("Черновик сохранён");
+    showToast("Звонок сохранён");
   } catch {
-    showToast("Не удалось сохранить черновик");
+    showToast("Не удалось сохранить звонок");
   }
 }
 async function sendDraft(d: AnyObj) {
@@ -1378,11 +1461,11 @@ async function sendDraft(d: AnyObj) {
     applyState(await Svc.SendCallDraft(String(d.id)));
     showToast(
       hasDraft(d.id)
-        ? "Не удалось отправить черновик"
+        ? "Не удалось отправить звонок"
         : "Заказ отправлен в общий список",
     );
   } catch {
-    showToast("Не удалось отправить черновик");
+    showToast("Не удалось отправить звонок");
   } finally {
     draftBusy.value = false;
   }
@@ -1401,10 +1484,10 @@ async function sendAllDrafts() {
     showToast(
       left
         ? `Отправлено: ${Math.max(0, total - left)}, осталось: ${left}`
-        : "Все черновики отправлены",
+        : "Все звонки отправлены",
     );
   } catch {
-    showToast("Не удалось отправить черновики");
+    showToast("Не удалось отправить звонки");
   } finally {
     draftBusy.value = false;
   }
@@ -1424,10 +1507,10 @@ async function copyDraft(d: AnyObj) {
       openEditDraft(copy);
       showToast("Копия создана — укажите другой адрес");
     } else {
-      showToast("Не удалось скопировать черновик");
+      showToast("Не удалось скопировать звонок");
     }
   } catch {
-    showToast("Не удалось скопировать черновик");
+    showToast("Не удалось скопировать звонок");
   } finally {
     draftBusy.value = false;
   }
@@ -1435,13 +1518,13 @@ async function copyDraft(d: AnyObj) {
 async function deleteDraft(d: AnyObj) {
   if (draftBusy.value) return;
   const label = String(d.addressText || "без адреса").trim();
-  if (!window.confirm(`Удалить черновик «${label}»?`)) return;
+  if (!window.confirm(`Удалить звонок «${label}»?`)) return;
   draftBusy.value = true;
   try {
     applyState(await Svc.DeleteCallDraft(String(d.id)));
-    if (hasDraft(d.id)) showToast("Не удалось удалить черновик");
+    if (hasDraft(d.id)) showToast("Не удалось удалить звонок");
   } catch {
-    showToast("Не удалось удалить черновик");
+    showToast("Не удалось удалить звонок");
   } finally {
     draftBusy.value = false;
   }
@@ -2169,12 +2252,7 @@ onMounted(async () => {
   }
   await refresh();
   void checkAppUpdate();
-  if (roles.value.includes("helper")) activeTab.value = "helper";
-  else if (isDispatcher.value) activeTab.value = "dispatcher";
-  else if (isCourier.value) {
-    activeTab.value = "courier";
-    selectedDate.value = workday(today);
-  } else activeTab.value = "more";
+  applyStartupTab();
   adminUnlocked.value = false;
   timer = window.setInterval(() => {
     if (!stateLoaded.value || state.hasToken) void refresh();
@@ -2634,16 +2712,16 @@ onUnmounted(() => {
       </main>
 
       <!-- ===== Курьер ===== -->
-      <!-- ===== Черновики звонков ===== -->
+      <!-- ===== Звонки (черновики звонков) ===== -->
       <main v-else-if="activeTab === 'drafts'" class="m-main">
         <div class="m-drafts-head">
-          <b>Черновики звонков</b>
+          <b>Звонки</b>
           <span class="m-meta"
             >На этом устройстве · {{ callDrafts.length }}</span
           >
         </div>
         <p class="m-hint">
-          Черновик появляется после принятого звонка и виден только вам, пока вы
+          Звонок появляется после принятого вызова и виден только вам, пока вы
           не отправите его в общий список.
         </p>
         <button
@@ -2659,8 +2737,8 @@ onUnmounted(() => {
           >
         </button>
         <div v-if="!callDrafts.length" class="m-empty">
-          <b>Черновиков нет</b>
-          <span>После принятого звонка черновик заказа появится здесь.</span>
+          <b>Звонков нет</b>
+          <span>После принятого звонка он появится здесь.</span>
         </div>
         <article
           v-for="d in callDrafts"
@@ -3214,6 +3292,21 @@ onUnmounted(() => {
                   Сохранить ключ
                 </button>
               </section>
+              <section class="m-panel">
+                <div class="m-label" style="margin-top: 0">Google Таблица</div>
+                <label class="m-check-inline">
+                  <input
+                    type="checkbox"
+                    :checked="bridgeSendPhone"
+                    @change="toggleBridgeSendPhone"
+                  />
+                  Отправлять телефон клиента в таблицу
+                </label>
+                <p class="m-hint">
+                  По умолчанию телефон не отправляется — в таблицу идут адрес,
+                  бутыли, район, оплата и примечание.
+                </p>
+              </section>
             </template>
           </template>
         </template>
@@ -3520,11 +3613,7 @@ onUnmounted(() => {
         <template v-else-if="sheet === 'new'">
           <div class="m-sheet-head">
             <b>{{
-              editingDraftId
-                ? "Черновик"
-                : editingOrder
-                  ? "Заказ"
-                  : "Новый заказ"
+              editingDraftId ? "Звонок" : editingOrder ? "Заказ" : "Новый заказ"
             }}</b>
             <button class="m-icon-btn" @click="closeSheet">✕</button>
           </div>
@@ -3713,7 +3802,7 @@ onUnmounted(() => {
           >
             {{
               editingDraftId
-                ? "Сохранить черновик"
+                ? "Сохранить звонок"
                 : editingOrder
                   ? "Сохранить заказ"
                   : "Создать заказ"
@@ -3739,8 +3828,8 @@ onUnmounted(() => {
           </div>
           <p class="m-hint">
             После «Заказ принят» или успешного перезвона (разговор от 10 секунд)
-            черновик заказа появляется на экране «Черновики». Пока черновик не
-            отправлен, в общих заказах его нет.
+            звонок появляется во вкладке «Звонки». Пока он не отправлен, в общих
+            заказах его нет.
           </p>
           <div v-if="callsLoading" class="m-empty">
             <b>Загрузка<WaitDots /></b>
