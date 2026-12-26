@@ -106,3 +106,8 @@ export const RefreshWidgets = () => nativeCall("refreshWidgets");
 export const SetTheme = (dark: boolean) => nativeCall("setTheme", { dark });
 export const Dial = (phone: string) => nativeCall("dial", { phone });
 export const RefreshCalls = () => Wails.RefreshCalls();
+export const SendCallDraft = (id: string) => Wails.SendCallDraft(id);
+export const SendAllCallDrafts = () => Wails.SendAllCallDrafts();
+export const UpdateCallDraft = (data: string) => Wails.UpdateCallDraft(data);
+export const CopyCallDraft = (id: string) => Wails.CopyCallDraft(id);
+export const DeleteCallDraft = (id: string) => Wails.DeleteCallDraft(id);

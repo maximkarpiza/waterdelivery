@@ -37,16 +37,20 @@ class PhoneStateReceiver : BroadcastReceiver() {
                         } else {
                             // Ответили на входящий: сразу сохраняем звонок и ставим
                             // задачу создать черновик заказа, не дожидаясь отбоя.
-                            try {
-                                CallStore.registerIncoming(
-                                    context = appContext,
-                                    numberRaw = answered.number,
-                                    answered = true,
-                                    incomingAt = answered.startedAt,
-                                    callLogId = null,
-                                    durationSec = null,
-                                )
-                            } catch (_: Exception) {
+                            // Без номера не сохраняем: иначе при отбое получился бы дубль
+                            // (строка с номером из журнала не склеится со строкой без номера).
+                            if (PhoneNormalizer.normalize(answered.number) != null) {
+                                try {
+                                    CallStore.registerIncoming(
+                                        context = appContext,
+                                        numberRaw = answered.number,
+                                        answered = true,
+                                        incomingAt = answered.startedAt,
+                                        callLogId = null,
+                                        durationSec = null,
+                                    )
+                                } catch (_: Exception) {
+                                }
                             }
                             try {
                                 SyncScheduler.scheduleCallOrder(appContext)

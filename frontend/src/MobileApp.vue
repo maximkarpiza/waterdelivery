@@ -101,6 +101,7 @@ function applyState(raw: string) {
     const prevServer = state.serverUrl;
     const prevSync = state.lastSyncAt;
     const prevPending = state.pendingCount;
+    const prevDraftsRev = state.draftsRev;
     Object.assign(state, s);
     if (s.snapshot && s.snapshot !== prevSnapshot) {
       onSnapshotApplied(prevSnapshot, s.snapshot);
@@ -109,7 +110,8 @@ function applyState(raw: string) {
       s.snapshot !== prevSnapshot ||
       state.serverUrl !== prevServer ||
       state.lastSyncAt !== prevSync ||
-      state.pendingCount !== prevPending
+      state.pendingCount !== prevPending ||
+      state.draftsRev !== prevDraftsRev
     ) {
       scheduleStateCacheWrite();
     }
@@ -475,12 +477,14 @@ async function doSync() {
 }
 
 // ---------- Навигация ----------
-type TabId = "dispatcher" | "courier" | "cash" | "helper" | "more";
+type TabId = "dispatcher" | "drafts" | "courier" | "cash" | "helper" | "more";
 const activeTab = ref<TabId>("dispatcher");
 const tabs = computed<{ id: TabId; label: string; icon: string }[]>(() => {
   const list: { id: TabId; label: string; icon: string }[] = [];
-  if (isDispatcher.value)
+  if (isDispatcher.value) {
     list.push({ id: "dispatcher", label: "Заказы", icon: "▤" });
+    list.push({ id: "drafts", label: "Черновики", icon: "✎" });
+  }
   if (isCourier.value)
     list.push({ id: "courier", label: "Доставки", icon: "◉" });
   if (isCourier.value) list.push({ id: "cash", label: "Касса", icon: "₽" });
@@ -858,6 +862,8 @@ const orderForm = reactive<AnyObj>({
   isOrg: false,
 });
 const editingOrder = ref<AnyObj | null>(null);
+const editingDraftId = ref("");
+const keepFormPhone = ref(false);
 
 function recalcForm() {
   const b = Math.max(0, Math.round(Number(orderForm.bottles) || 0));
@@ -1005,6 +1011,7 @@ function applyKnownDefaultsMobile(a: AnyObj) {
   const known = knownDefaultsForAddressMobile(a);
   const base = autoFillBaselineMobile || {};
   for (const key of ORDER_DEFAULT_FIELDS_M) {
+    if (key === "phone" && keepFormPhone.value) continue;
     const cur = orderForm[key];
     const def = base[key];
     if (sameAnyMobile(cur, def)) {
@@ -1041,6 +1048,8 @@ function pickAddress(a: AnyObj) {
 }
 function openNewOrder() {
   editingOrder.value = null;
+  editingDraftId.value = "";
+  keepFormPhone.value = false;
   Object.assign(orderForm, {
     id: "",
     addressId: "",
@@ -1075,6 +1084,8 @@ function openOrder(o: AnyObj) {
 }
 function openEditOrder(o: AnyObj) {
   editingOrder.value = o;
+  editingDraftId.value = "";
+  keepFormPhone.value = true;
   Object.assign(orderForm, JSON.parse(JSON.stringify(o)));
   orderForm.pumpQty = Number(orderForm.pumpQty) || 0;
   if (!orderForm.depositBottles && Number(orderForm.deposit) > 0) {
@@ -1092,6 +1103,7 @@ function openEditOrder(o: AnyObj) {
 function closeSheet() {
   sheet.value = null;
   activeOrder.value = null;
+  editingDraftId.value = "";
   showSuggest.value = false;
 }
 
@@ -1133,6 +1145,10 @@ async function saveOrderForm() {
       : orderForm.status || "new",
     updatedAt: now,
   };
+  if (editingDraftId.value) {
+    await saveDraftFromForm(data);
+    return;
+  }
   if (isNew) {
     data.createdAt = now;
     data.createdBy = me.value?.id || "";
@@ -1325,6 +1341,112 @@ async function saveActiveOrderEdits() {
   }
 }
 
+// ---------- Черновики звонков ----------
+const callDrafts = computed<AnyObj[]>(() => {
+  const list = state.callDrafts;
+  return Array.isArray(list) ? list : [];
+});
+const draftBusy = ref(false);
+function hasDraft(id: unknown): boolean {
+  return callDrafts.value.some((d) => d.id === id);
+}
+function draftsWord(n: number): string {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return "черновик";
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "черновика";
+  return "черновиков";
+}
+function openEditDraft(d: AnyObj) {
+  openEditOrder(d);
+  editingDraftId.value = String(d.id || "");
+}
+async function saveDraftFromForm(data: AnyObj) {
+  sheet.value = null;
+  editingDraftId.value = "";
+  try {
+    applyState(await Svc.UpdateCallDraft(JSON.stringify(data)));
+    showToast("Черновик сохранён");
+  } catch {
+    showToast("Не удалось сохранить черновик");
+  }
+}
+async function sendDraft(d: AnyObj) {
+  if (draftBusy.value) return;
+  draftBusy.value = true;
+  try {
+    applyState(await Svc.SendCallDraft(String(d.id)));
+    showToast(
+      hasDraft(d.id)
+        ? "Не удалось отправить черновик"
+        : "Заказ отправлен в общий список",
+    );
+  } catch {
+    showToast("Не удалось отправить черновик");
+  } finally {
+    draftBusy.value = false;
+  }
+}
+async function sendAllDrafts() {
+  const total = callDrafts.value.length;
+  if (!total || draftBusy.value) return;
+  if (
+    !window.confirm(`Отправить ${total} ${draftsWord(total)} в общий список?`)
+  )
+    return;
+  draftBusy.value = true;
+  try {
+    applyState(await Svc.SendAllCallDrafts());
+    const left = callDrafts.value.length;
+    showToast(
+      left
+        ? `Отправлено: ${Math.max(0, total - left)}, осталось: ${left}`
+        : "Все черновики отправлены",
+    );
+  } catch {
+    showToast("Не удалось отправить черновики");
+  } finally {
+    draftBusy.value = false;
+  }
+}
+async function copyDraft(d: AnyObj) {
+  if (draftBusy.value) return;
+  draftBusy.value = true;
+  try {
+    applyState(await Svc.CopyCallDraft(String(d.id)));
+    const copy = callDrafts.value
+      .filter((x) => x.copyOf === d.id)
+      .sort(
+        (a: AnyObj, b: AnyObj) =>
+          Number(b.createdAt || 0) - Number(a.createdAt || 0),
+      )[0];
+    if (copy) {
+      openEditDraft(copy);
+      showToast("Копия создана — укажите другой адрес");
+    } else {
+      showToast("Не удалось скопировать черновик");
+    }
+  } catch {
+    showToast("Не удалось скопировать черновик");
+  } finally {
+    draftBusy.value = false;
+  }
+}
+async function deleteDraft(d: AnyObj) {
+  if (draftBusy.value) return;
+  const label = String(d.addressText || "без адреса").trim();
+  if (!window.confirm(`Удалить черновик «${label}»?`)) return;
+  draftBusy.value = true;
+  try {
+    applyState(await Svc.DeleteCallDraft(String(d.id)));
+    if (hasDraft(d.id)) showToast("Не удалось удалить черновик");
+  } catch {
+    showToast("Не удалось удалить черновик");
+  } finally {
+    draftBusy.value = false;
+  }
+}
+
 // ---------- Звонки ----------
 const calls = ref<AnyObj[]>([]);
 const callsLoading = ref(false);
@@ -1472,7 +1594,7 @@ async function acceptMissedCall(c: AnyObj): Promise<void> {
     }
     showToast("Заказ принят");
     await loadCalls();
-    void refresh();
+    void Svc.Sync().then(applyState, () => {});
   } catch {
     showToast("Не удалось отметить заказ");
   }
@@ -2512,6 +2634,83 @@ onUnmounted(() => {
       </main>
 
       <!-- ===== Курьер ===== -->
+      <!-- ===== Черновики звонков ===== -->
+      <main v-else-if="activeTab === 'drafts'" class="m-main">
+        <div class="m-drafts-head">
+          <b>Черновики звонков</b>
+          <span class="m-meta"
+            >На этом устройстве · {{ callDrafts.length }}</span
+          >
+        </div>
+        <p class="m-hint">
+          Черновик появляется после принятого звонка и виден только вам, пока вы
+          не отправите его в общий список.
+        </p>
+        <button
+          v-if="callDrafts.length"
+          class="m-btn primary wide"
+          style="margin-bottom: 10px"
+          :disabled="draftBusy"
+          @click="sendAllDrafts"
+        >
+          <template v-if="draftBusy">Отправляю<WaitDots /></template>
+          <template v-else
+            >Отправить все в общий список ({{ callDrafts.length }})</template
+          >
+        </button>
+        <div v-if="!callDrafts.length" class="m-empty">
+          <b>Черновиков нет</b>
+          <span>После принятого звонка черновик заказа появится здесь.</span>
+        </div>
+        <article
+          v-for="d in callDrafts"
+          :key="d.id"
+          class="m-card static"
+          @click="openEditDraft(d)"
+        >
+          <div class="m-card-top">
+            <b class="m-addr">{{ d.addressText || "Без адреса" }}</b>
+            <span class="m-status st-new">{{
+              d.deliveryDate ? fmtDateRu(d.deliveryDate) : "—"
+            }}</span>
+          </div>
+          <div class="m-meta">
+            <span>{{ d.bottles }} бут.</span>
+            <span>{{ orderAmountLabel(d) }}</span>
+            <span v-if="d.phone">☎ {{ d.phone }}</span>
+            <span v-if="d.callAt">· {{ fmtCallTime(d.callAt) }}</span>
+            <span v-if="d.copyOf" class="m-route-tag">копия</span>
+          </div>
+          <div v-if="d.note" class="m-note">{{ d.note }}</div>
+          <div class="staff-actions" @click.stop>
+            <button
+              class="m-btn small primary"
+              :disabled="draftBusy"
+              @click="sendDraft(d)"
+            >
+              Отправить
+            </button>
+            <button class="m-btn small soft" @click="openEditDraft(d)">
+              Изменить
+            </button>
+            <button
+              class="m-btn small soft"
+              :disabled="draftBusy"
+              @click="copyDraft(d)"
+            >
+              Копировать
+            </button>
+            <button
+              class="m-btn small ghost"
+              :disabled="draftBusy"
+              @click="deleteDraft(d)"
+            >
+              Удалить
+            </button>
+          </div>
+        </article>
+      </main>
+
       <main v-else-if="activeTab === 'courier'" class="m-main">
         <div class="m-courier-today">
           Сегодня · {{ fmtDateRu(today) }} · {{ weekdayLabel(today) }}
@@ -3063,6 +3262,11 @@ onUnmounted(() => {
               />
             </svg>
             <template v-else>{{ t.icon }}</template>
+            <span
+              v-if="t.id === 'drafts' && callDrafts.length"
+              class="m-nav-badge"
+              >{{ callDrafts.length > 99 ? "99+" : callDrafts.length }}</span
+            >
           </span>
           <span>{{ t.label }}</span>
         </button>
@@ -3315,7 +3519,13 @@ onUnmounted(() => {
         <!-- Новый/редактирование заказа -->
         <template v-else-if="sheet === 'new'">
           <div class="m-sheet-head">
-            <b>{{ editingOrder ? "Заказ" : "Новый заказ" }}</b>
+            <b>{{
+              editingDraftId
+                ? "Черновик"
+                : editingOrder
+                  ? "Заказ"
+                  : "Новый заказ"
+            }}</b>
             <button class="m-icon-btn" @click="closeSheet">✕</button>
           </div>
           <label class="m-label">Адрес</label>
@@ -3361,6 +3571,7 @@ onUnmounted(() => {
                 class="m-input"
                 inputmode="tel"
                 placeholder="+7…"
+                @input="keepFormPhone = true"
               />
               <div v-if="lastCallForOrderForm" class="m-last-call">
                 <span>
@@ -3500,7 +3711,13 @@ onUnmounted(() => {
             style="margin-top: 12px"
             @click="saveOrderForm"
           >
-            {{ editingOrder ? "Сохранить заказ" : "Создать заказ" }}
+            {{
+              editingDraftId
+                ? "Сохранить черновик"
+                : editingOrder
+                  ? "Сохранить заказ"
+                  : "Создать заказ"
+            }}
           </button>
         </template>
 
@@ -3521,9 +3738,9 @@ onUnmounted(() => {
             </div>
           </div>
           <p class="m-hint">
-            Пропущенные звонки остаются в журнале и не попадают в общие заказы,
-            пока вы не нажмёте «Заказ принят», не перезвоните клиенту (разговор
-            от 10 секунд) или не удалите звонок.
+            После «Заказ принят» или успешного перезвона (разговор от 10 секунд)
+            черновик заказа появляется на экране «Черновики». Пока черновик не
+            отправлен, в общих заказах его нет.
           </p>
           <div v-if="callsLoading" class="m-empty">
             <b>Загрузка<WaitDots /></b>

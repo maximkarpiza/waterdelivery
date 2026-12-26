@@ -1451,6 +1451,8 @@ func (s *Service) resetLocalBusinessLocked() {
 	_, _ = s.db.Exec(`DELETE FROM kv WHERE key IN ('snapshot', 'history', 'appliedSeq', 'rev')`)
 	_, _ = s.db.Exec(`DELETE FROM outbox_ops`)
 	_, _ = s.db.Exec(`DELETE FROM local_audit`)
+	_, _ = s.db.Exec(`DELETE FROM call_drafts`)
+	s.setKVInt64("callDraftsRev", s.callDraftsRevLocked()+1)
 }
 
 // RefreshHistoryLocal собирает историю доставленных заказов из локального

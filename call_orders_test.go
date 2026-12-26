@@ -61,14 +61,15 @@ func resolveCallTest(t *testing.T, db *sql.DB, id int64, at int64) {
 	}
 }
 
-func TestAutoOrdersFromCalls(t *testing.T) {
+func newDraftTestService(t *testing.T, mutate func(map[string]any)) (*Service, *sql.DB, int64, map[string]any) {
+	t.Helper()
 	dir := t.TempDir()
 	svc, err := newService(dir, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer svc.Close()
 	svc.cfg.Token = "test-token"
+	t.Cleanup(func() { svc.Close() })
 
 	state := emptyState()
 	state["me"] = map[string]any{"id": "u-disp", "name": "Максим", "roles": []any{"dispatcher", "admin"}}
@@ -97,106 +98,68 @@ func TestAutoOrdersFromCalls(t *testing.T) {
 			"pricePerBottle": nil, "isOrg": false, "note": "после 16", "deposit": 0, "depositBottles": 0,
 			"courierId": "u-courier", "status": "delivered", "createdAt": 100, "updatedAt": 200,
 		},
+		map[string]any{
+			"id": "old-2", "addressId": "a2", "addressText": "Пушкина 28-39", "district": "Центр",
+			"phone": "+79495550000", "payment": "cash", "paymentDetails": "", "kind": "water",
+			"bottles": 4, "pumpId": "", "pumpQty": 0, "priceTotal": 1000, "pricePerBottle": nil,
+			"isOrg": false, "note": "безнал", "deposit": 0, "depositBottles": 0,
+			"courierId": "u-courier", "status": "delivered", "createdAt": 100, "updatedAt": 200,
+		},
+	}
+	if mutate != nil {
+		mutate(state)
 	}
 	raw, _ := json.Marshal(state)
 	svc.snapshot = raw
 
 	callsDB := openCallsTestDB(t, filepath.Join(dir, "call_records.db"))
-	defer callsDB.Close()
+	t.Cleanup(func() { callsDB.Close() })
+
 	msk := time.FixedZone("MSK", 3*3600)
-	callAt := time.Date(2026, 12, 26, 10, 0, 0, 0, msk).UnixMilli()
+	now := time.Now().In(msk)
+	callAt := time.Date(now.Year(), now.Month(), now.Day(), 10, 0, 0, 0, msk).UnixMilli()
 
-	// 1. Первый запуск: существующая история звонков только фиксирует baseline.
-	insertCallTest(t, callsDB, "+79490000001", "Козыря 23-33", "missed", callAt-3600_000)
+	// Baseline: история до первого запуска не поднимается.
+	insertCallTest(t, callsDB, "+79490000000", "", "missed", callAt-3600_000)
 	svc.autoOrdersFromCallsLocked()
-	if got := svc.kvInt64("autoCallLastID"); got != 1 {
-		t.Fatalf("baseline lastID = %d, want 1", got)
-	}
-	if n := svc.pendingCountLocked(); n != 0 {
-		t.Fatalf("no orders expected on baseline, got %d", n)
-	}
-
-	// 2. Новый пропущенный звонок: сначала только в журнале, без заказа.
-	missedID := insertCallTest(t, callsDB, "+79490000001", "Козыря 23-33", "missed", callAt)
-	svc.autoOrdersFromCallsLocked()
-	if n := svc.pendingCountLocked(); n != 0 {
-		t.Fatalf("unresolved missed call must not create order, pending = %d", n)
-	}
-	// Оператор нажал «Заказ принят» — теперь создаётся черновик с прошлым заказом.
-	resolveCallTest(t, callsDB, missedID, callAt+30_000)
-	svc.autoOrdersFromCallsLocked()
-	if n := svc.pendingCountLocked(); n != 1 {
-		t.Fatalf("pending = %d, want 1", n)
-	}
-	o := lastOutboxOrderData(t, svc)
-	if textOf(o["addressText"]) != "Козыря 23-33" || textOf(o["addressId"]) != "a1" {
-		t.Fatalf("address not copied: %v", o)
-	}
-	if textOf(o["courierId"]) != "" || textOf(o["status"]) != "new" {
-		t.Fatalf("courier/status wrong: courier=%v status=%v", o["courierId"], o["status"])
-	}
-	if textOf(o["phone"]) != "+79490000001" {
-		t.Fatalf("phone = %v", o["phone"])
-	}
-	if textOf(o["payment"]) != "cashless" || intOf(o["bottles"]) != 2 || intOf(o["priceTotal"]) != 550 || textOf(o["note"]) != "после 16" {
-		t.Fatalf("previous order fields not copied: %v", o)
-	}
-	if textOf(o["deliveryDate"]) != "2026-12-26" || textOf(o["createdBy"]) != "u-disp" {
-		t.Fatalf("date/author wrong: %v %v", o["deliveryDate"], o["createdBy"])
-	}
-
-	// 3. Повторный звонок с того же номера в тот же день — без второго черновика.
-	insertCallTest(t, callsDB, "+79490000001", "Козыря 23-33", "answered", callAt+600_000)
-	svc.autoOrdersFromCallsLocked()
-	if n := svc.pendingCountLocked(); n != 1 {
-		t.Fatalf("duplicate call must not create second order, pending=%d", n)
-	}
-
-	// 4. Новый номер с подписью контакта: подпись становится адресом.
-	missedNewID := insertCallTest(t, callsDB, "+79491112233", "Новый адрес 15", "missed", callAt+900_000)
-	resolveCallTest(t, callsDB, missedNewID, callAt+930_000)
-	svc.autoOrdersFromCallsLocked()
-	if n := svc.pendingCountLocked(); n != 2 {
-		t.Fatalf("pending = %d, want 2", n)
-	}
-	o = lastOutboxOrderData(t, svc)
-	if textOf(o["addressText"]) != "Новый адрес 15" || textOf(o["addressId"]) != "" || textOf(o["courierId"]) != "" {
-		t.Fatalf("contact label not used: %v", o)
-	}
-	if intOf(o["bottles"]) != 1 || intOf(o["priceTotal"]) != 300 || textOf(o["payment"]) != "cash" {
-		t.Fatalf("base defaults wrong: %v", o)
-	}
-
-	// 5. Номер не в адресах, но подпись контакта совпадает с адресом из справочника.
-	insertCallTest(t, callsDB, "+79495556677", "Пушкина 28-39", "answered", callAt+1200_000)
-	svc.autoOrdersFromCallsLocked()
-	o = lastOutboxOrderData(t, svc)
-	if textOf(o["addressId"]) != "a2" || textOf(o["addressText"]) != "Пушкина 28-39" || textOf(o["district"]) != "Центр" {
-		t.Fatalf("address by label not matched: %v", o)
-	}
-	if textOf(o["phone"]) != "+79495556677" {
-		t.Fatalf("call phone must be used: %v", o["phone"])
-	}
-
-	// 6. Скрытый номер — пропускаем.
-	insertCallTest(t, callsDB, "", "", "missed", callAt+1500_000)
-	svc.autoOrdersFromCallsLocked()
-	if n := svc.pendingCountLocked(); n != 3 {
-		t.Fatalf("hidden number must be skipped, pending=%d", n)
-	}
 	if got := svc.kvInt64("autoCallLastID"); got != 1 {
 		t.Fatalf("baseline autoCallLastID = %d, want 1", got)
 	}
+	return svc, callsDB, callAt, svc.currentStateLocked()
+}
+
+func draftList(t *testing.T, svc *Service) []map[string]any {
+	t.Helper()
+	raw := svc.callDraftsLocked()
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		m := decodeJSONMap(item)
+		if m != nil {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func draftByPhone(t *testing.T, svc *Service, phone string) map[string]any {
+	t.Helper()
+	var found map[string]any
+	for _, d := range draftList(t, svc) {
+		if textOf(d["phone"]) == phone {
+			if found == nil || intOf(d["createdAt"]) >= intOf(found["createdAt"]) {
+				found = d
+			}
+		}
+	}
+	return found
 }
 
 func lastOutboxOrderData(t *testing.T, svc *Service) map[string]any {
 	t.Helper()
-	ops, err := svc.loadOutboxOpsLocked()
-	if err != nil || len(ops) == 0 {
-		t.Fatalf("outbox empty: %v", err)
+	if n := svc.pendingCountLocked(); n == 0 {
+		t.Fatal("outbox is empty")
 	}
-	var entity string
-	var data string
+	var entity, data string
 	if err := svc.db.QueryRow(`SELECT entity, data FROM outbox_ops WHERE local_id = (SELECT MAX(local_id) FROM outbox_ops)`).Scan(&entity, &data); err != nil {
 		t.Fatal(err)
 	}
@@ -206,160 +169,249 @@ func lastOutboxOrderData(t *testing.T, svc *Service) map[string]any {
 	return decodeJSONMap([]byte(data))
 }
 
-func TestAutoOrderPicksUpContactLabelLater(t *testing.T) {
-	dir := t.TempDir()
-	svc, err := newService(dir, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-	svc.cfg.Token = "test-token"
-	state := emptyState()
-	state["me"] = map[string]any{"id": "u-disp", "name": "Максим", "roles": []any{"dispatcher", "admin"}}
-	state["settings"] = map[string]any{
-		"tariffs": `[{"min":1,"max":1,"price":300},{"min":2,"max":2,"price":275},{"min":3,"max":0,"price":250}]`,
-	}
-	state["districts"] = []any{
-		map[string]any{"id": "d1", "name": "Широкий"},
-		map[string]any{"id": "d2", "name": "Центр"},
-	}
-	state["addresses"] = []any{
-		map[string]any{"id": "a1", "canonical": "Козыря 23-33", "districtId": "d1", "phones": []any{}, "aliases": []any{}},
-		map[string]any{"id": "a2", "canonical": "Пушкина 28-39", "districtId": "d2", "phones": []any{}, "aliases": []any{}},
-	}
-	state["orders"] = []any{
-		map[string]any{
-			"id": "old-2", "addressId": "a2", "addressText": "Пушкина 28-39", "district": "Центр",
-			"phone": "+79495550000", "payment": "cash", "paymentDetails": "", "kind": "water",
-			"bottles": 4, "pumpId": "", "pumpQty": 0, "priceTotal": 1000, "pricePerBottle": nil,
-			"isOrg": false, "note": "безнал", "deposit": 0, "depositBottles": 0,
-			"courierId": "u-courier", "status": "delivered", "createdAt": 100, "updatedAt": 200,
-		},
-	}
-	raw, _ := json.Marshal(state)
-	svc.snapshot = raw
-	callsDB := openCallsTestDB(t, filepath.Join(dir, "call_records.db"))
-	defer callsDB.Close()
-	callAt := time.Date(2026, 12, 26, 11, 0, 0, 0, time.FixedZone("MSK", 3*3600)).UnixMilli()
+func mskDay(ms int64) string {
+	return time.UnixMilli(ms).In(time.FixedZone("MSK", 3*3600)).Format("2006-01-02")
+}
 
-	insertCallTest(t, callsDB, "+79490000000", "", "missed", callAt-60_000)
-	svc.autoOrdersFromCallsLocked() // baseline
+func TestCallDraftsFromResolvedCalls(t *testing.T) {
+	svc, callsDB, callAt, _ := newDraftTestService(t, nil)
 
-	// Звонок с новым номером без подписи: черновик с номером вместо адреса.
+	// Неразрешённый пропущенный — черновика нет.
+	missedID := insertCallTest(t, callsDB, "+79490000001", "Козыря 23-33", "missed", callAt)
+	svc.autoOrdersFromCallsLocked()
+	if got := len(draftList(t, svc)); got != 0 {
+		t.Fatalf("unresolved missed created drafts: %d", got)
+	}
+
+	// «Заказ принят» — черновик с данными прошлого заказа адреса/телефона.
+	resolveCallTest(t, callsDB, missedID, callAt+30_000)
+	svc.autoOrdersFromCallsLocked()
+	if got := len(draftList(t, svc)); got != 1 {
+		t.Fatalf("drafts = %d, want 1", got)
+	}
+	d := draftByPhone(t, svc, "+79490000001")
+	if d == nil {
+		t.Fatal("draft by phone not found")
+	}
+	if textOf(d["addressText"]) != "Козыря 23-33" || textOf(d["addressId"]) != "a1" {
+		t.Fatalf("address not copied: %v", d)
+	}
+	if textOf(d["courierId"]) != "" || textOf(d["status"]) != "new" || d["callAuto"] != true {
+		t.Fatalf("courier/status/callAuto wrong: %v", d)
+	}
+	if textOf(d["phone"]) != "+79490000001" {
+		t.Fatalf("phone = %v", d["phone"])
+	}
+	if textOf(d["payment"]) != "cashless" || intOf(d["bottles"]) != 2 || intOf(d["priceTotal"]) != 550 || textOf(d["note"]) != "после 16" {
+		t.Fatalf("previous order fields not copied: %v", d)
+	}
+	if textOf(d["createdBy"]) != "u-disp" {
+		t.Fatalf("createdBy = %v", d["createdBy"])
+	}
+	state := svc.currentStateLocked()
+	wantDate := normalizeDeliveryDate(mskDay(callAt), state)
+	if textOf(d["deliveryDate"]) != wantDate {
+		t.Fatalf("deliveryDate = %v, want %s", d["deliveryDate"], wantDate)
+	}
+
+	// Повторный отвеченный звонок с того же номера в тот же день — без второго черновика.
+	insertCallTest(t, callsDB, "+79490000001", "Козыря 23-33", "answered", callAt+600_000)
+	svc.autoOrdersFromCallsLocked()
+	if got := len(draftList(t, svc)); got != 1 {
+		t.Fatalf("repeat call created draft: drafts=%d", got)
+	}
+
+	// Номер не в адресах, но подпись контакта совпадает с адресом справочника.
+	missedNewID := insertCallTest(t, callsDB, "+79491112233", "Пушкина 28-39", "missed", callAt+900_000)
+	resolveCallTest(t, callsDB, missedNewID, callAt+930_000)
+	svc.autoOrdersFromCallsLocked()
+	if got := len(draftList(t, svc)); got != 2 {
+		t.Fatalf("drafts = %d, want 2", got)
+	}
+	d2 := draftByPhone(t, svc, "+79491112233")
+	if d2 == nil || textOf(d2["addressId"]) != "a2" || textOf(d2["addressText"]) != "Пушкина 28-39" || textOf(d2["district"]) != "Центр" {
+		t.Fatalf("address by label not matched: %v", d2)
+	}
+
+	// Скрытый номер — черновика нет.
+	hiddenID := insertCallTest(t, callsDB, "", "", "missed", callAt+1500_000)
+	resolveCallTest(t, callsDB, hiddenID, callAt+1530_000)
+	svc.autoOrdersFromCallsLocked()
+	if got := len(draftList(t, svc)); got != 2 {
+		t.Fatalf("hidden number created draft: drafts=%d", got)
+	}
+	if got := svc.kvInt64("autoCallLastID"); got != 1 {
+		t.Fatalf("baseline autoCallLastID = %d, want 1", got)
+	}
+}
+
+func TestCallDraftsSkipNonClients(t *testing.T) {
+	svc, callsDB, callAt, _ := newDraftTestService(t, func(state map[string]any) {
+		settings := asMap(state["settings"])
+		settings["non_clients"] = `["79490000001"]`
+	})
+
+	// Постоянный «не клиент».
+	id := insertCallTest(t, callsDB, "+79490000001", "Спам", "missed", callAt)
+	resolveCallTest(t, callsDB, id, callAt+1000)
+	svc.autoOrdersFromCallsLocked()
+	if got := len(draftList(t, svc)); got != 0 {
+		t.Fatalf("permanent non-client created draft: %d", got)
+	}
+
+	// Разовый «не клиент» для конкретного звонка.
+	state2 := svc.currentStateLocked()
+	settings := asMap(state2["settings"])
+	settings["non_clients_once"] = `["` + phoneMatchKey("+79490000002") + `:` + strconv.FormatInt(callAt+1000, 10) + `"]`
+	svc.snapshot, _ = json.Marshal(state2)
+	id = insertCallTest(t, callsDB, "+79490000002", "", "missed", callAt+1000)
+	resolveCallTest(t, callsDB, id, callAt+2000)
+	svc.autoOrdersFromCallsLocked()
+	if got := len(draftList(t, svc)); got != 0 {
+		t.Fatalf("one-time non-client created draft: %d", got)
+	}
+
+	// Следующий звонок с того же номера — черновик.
+	id = insertCallTest(t, callsDB, "+79490000002", "", "missed", callAt+60_000)
+	resolveCallTest(t, callsDB, id, callAt+61_000)
+	svc.autoOrdersFromCallsLocked()
+	if got := len(draftList(t, svc)); got != 1 {
+		t.Fatalf("next call must create draft: drafts=%d", got)
+	}
+	d := draftByPhone(t, svc, "+79490000002")
+	if d == nil || textOf(d["addressText"]) != "+79490000002" || d["callAuto"] != true {
+		t.Fatalf("unexpected draft: %v", d)
+	}
+}
+
+func TestCallDraftLabelRefreshAndEdit(t *testing.T) {
+	svc, callsDB, callAt, _ := newDraftTestService(t, nil)
+
 	callID := insertCallTest(t, callsDB, "+79495556677", "", "missed", callAt)
 	resolveCallTest(t, callsDB, callID, callAt+20_000)
 	svc.autoOrdersFromCallsLocked()
-	if n := svc.pendingCountLocked(); n != 1 {
-		t.Fatalf("pending = %d, want 1", n)
+	d := draftByPhone(t, svc, "+79495556677")
+	if d == nil || textOf(d["addressId"]) != "" || textOf(d["addressText"]) != "+79495556677" {
+		t.Fatalf("unlabeled draft wrong: %v", d)
 	}
-	first := lastOutboxOrderData(t, svc)
-	orderID := textOf(first["id"])
-	if textOf(first["addressId"]) != "" || textOf(first["addressText"]) != "+79495556677" {
-		t.Fatalf("unlabeled draft wrong: %v", first)
-	}
+	orderID := textOf(d["id"])
 
-	// Оператор подписал номер в контактах -> имя обновилось в call_records.
+	// Оператор подписал номер в контактах — черновик получает адрес и прошлый заказ.
 	if _, err := callsDB.Exec(`UPDATE call_records SET name = ? WHERE id = ?`, "Пушкина 28-39", callID); err != nil {
 		t.Fatal(err)
 	}
 	svc.autoOrdersFromCallsLocked()
-	if n := svc.pendingCountLocked(); n != 2 {
-		t.Fatalf("label update op expected, pending = %d", n)
+	d = draftByPhone(t, svc, "+79495556677")
+	if textOf(d["id"]) != orderID || textOf(d["addressId"]) != "a2" || textOf(d["addressText"]) != "Пушкина 28-39" || textOf(d["district"]) != "Центр" {
+		t.Fatalf("label not matched to address: %v", d)
 	}
-	upd := lastOutboxOrderData(t, svc)
-	if textOf(upd["id"]) != orderID {
-		t.Fatalf("update must target same draft: got %v want %v", upd["id"], orderID)
-	}
-	if textOf(upd["addressId"]) != "a2" || textOf(upd["addressText"]) != "Пушкина 28-39" || textOf(upd["district"]) != "Центр" {
-		t.Fatalf("contact label not matched to address: %v", upd)
-	}
-	if intOf(upd["bottles"]) != 4 || intOf(upd["priceTotal"]) != 1000 || textOf(upd["note"]) != "безнал" {
-		t.Fatalf("previous order not copied on label update: %v", upd)
-	}
-	merged := map[string]any{}
-	for k, v := range first {
-		merged[k] = v
-	}
-	for k, v := range upd {
-		merged[k] = v
-	}
-	if textOf(merged["courierId"]) != "" || textOf(merged["status"]) != "new" || textOf(merged["phone"]) != "+79495556677" {
-		t.Fatalf("courier/status/phone wrong after label update: %v", merged)
+	if intOf(d["bottles"]) != 4 || intOf(d["priceTotal"]) != 1000 || textOf(d["note"]) != "безнал" {
+		t.Fatalf("previous order not copied: %v", d)
 	}
 
-	// Диспетчер отредактировал черновик -> будущие изменения подписи его не перезаписывают.
-	stateNow := svc.currentStateLocked()
-	_, cur := findEntityByID(asSlice(stateNow["orders"]), orderID)
-	if cur == nil {
-		t.Fatal("draft order not found in state")
-	}
-	edited := map[string]any{"id": orderID, "note": "исправлено оператором", "updatedAt": intOf(cur["createdAt"]) + 5000}
-	if err := svc.enqueueMutationLocked("order", edited); err != nil {
-		t.Fatal(err)
-	}
-	before := svc.pendingCountLocked()
+	// Диспетчер изменил черновик — подпись контакта его больше не перезаписывает.
+	d["note"] = "исправлено оператором"
+	b, _ := json.Marshal(d)
+	svc.UpdateCallDraft(string(b))
 	if _, err := callsDB.Exec(`UPDATE call_records SET name = ? WHERE id = ?`, "Козыря 23-33", callID); err != nil {
 		t.Fatal(err)
 	}
 	svc.autoOrdersFromCallsLocked()
-	if after := svc.pendingCountLocked(); after != before {
-		t.Fatalf("edited draft must not be auto-overwritten: pending %d -> %d", before, after)
+	d = draftByPhone(t, svc, "+79495556677")
+	if textOf(d["note"]) != "исправлено оператором" || textOf(d["addressId"]) != "a2" {
+		t.Fatalf("edited draft overwritten: %v", d)
 	}
 }
 
-func TestAutoOrderSkipsNonClients(t *testing.T) {
-	dir := t.TempDir()
-	svc, err := newService(dir, false)
-	if err != nil {
-		t.Fatal(err)
+func TestCallDraftCopyDeleteSend(t *testing.T) {
+	svc, callsDB, callAt, state := newDraftTestService(t, nil)
+
+	id := insertCallTest(t, callsDB, "+79160000001", "Новый адрес 15", "missed", callAt)
+	resolveCallTest(t, callsDB, id, callAt+30_000)
+	svc.autoOrdersFromCallsLocked()
+	d := draftByPhone(t, svc, "+79160000001")
+	if d == nil {
+		t.Fatal("draft not found")
 	}
-	defer svc.Close()
+	srcID := textOf(d["id"])
+
+	// Копия: тот же телефон, новый id, поле copyOf.
+	svc.CopyCallDraft(srcID)
+	if got := len(draftList(t, svc)); got != 2 {
+		t.Fatalf("after copy drafts = %d, want 2", got)
+	}
+	var copyDraft map[string]any
+	for _, x := range draftList(t, svc) {
+		if textOf(x["id"]) != srcID {
+			copyDraft = x
+		}
+	}
+	if copyDraft == nil || textOf(copyDraft["copyOf"]) != srcID || textOf(copyDraft["phone"]) != "+79160000001" || textOf(copyDraft["courierId"]) != "" {
+		t.Fatalf("copy wrong: %v", copyDraft)
+	}
+	copyID := textOf(copyDraft["id"])
+
+	// Удаление копии с подтверждением (подтверждение — в интерфейсе).
+	svc.DeleteCallDraft(copyID)
+	if got := len(draftList(t, svc)); got != 1 {
+		t.Fatalf("after delete drafts = %d, want 1", got)
+	}
+
+	// Отправка: заказ уходит в очередь; дата из прошлого переносится на сегодняшний рабочий день.
+	d = draftByPhone(t, svc, "+79160000001")
+	d["deliveryDate"] = "2020-01-02"
+	d["addressText"] = "Новый адрес 15"
+	b, _ := json.Marshal(d)
+	svc.UpdateCallDraft(string(b))
+	svc.cfg.Token = "" // не ходить в сеть при проверке очереди
+	svc.SendCallDraft(srcID)
+	if got := len(draftList(t, svc)); got != 0 {
+		t.Fatalf("draft not removed after send: %d", got)
+	}
+	order := lastOutboxOrderData(t, svc)
+	if textOf(order["id"]) != srcID || textOf(order["status"]) != "new" || textOf(order["createdBy"]) != "u-disp" {
+		t.Fatalf("sent order wrong: %v", order)
+	}
+	wantDate := normalizeDeliveryDate(businessToday(state), svc.currentStateLocked())
+	if textOf(order["deliveryDate"]) != wantDate {
+		t.Fatalf("sent deliveryDate = %v, want %s", order["deliveryDate"], wantDate)
+	}
+
+	// Пока заказ активен, повторный звонок с этого номера второй черновик не создаёт.
+	repeat := insertCallTest(t, callsDB, "+79160000001", "Новый адрес 15", "missed", callAt+600_000)
+	resolveCallTest(t, callsDB, repeat, callAt+630_000)
 	svc.cfg.Token = "test-token"
-	state := emptyState()
-	state["me"] = map[string]any{"id": "u-disp", "name": "Максим", "roles": []any{"dispatcher", "admin"}}
-	state["settings"] = map[string]any{
-		"tariffs":     `[{"min":1,"max":1,"price":300},{"min":2,"max":2,"price":275},{"min":3,"max":0,"price":250}]`,
-		"non_clients": `["79490000001"]`,
-	}
-	state["districts"] = []any{}
-	state["addresses"] = []any{}
-	state["orders"] = []any{}
-	raw, _ := json.Marshal(state)
-	svc.snapshot = raw
-	_ = svc.kvSet("autoCallLastID", "0")
-	callsDB := openCallsTestDB(t, filepath.Join(dir, "call_records.db"))
-	defer callsDB.Close()
-	callAt := time.Date(2026, 12, 26, 12, 0, 0, 0, time.FixedZone("MSK", 3*3600)).UnixMilli()
-
-	// Постоянный «не клиент» — заказ не создаётся.
-	callID := insertCallTest(t, callsDB, "+79490000001", "Спам", "missed", callAt)
-	resolveCallTest(t, callsDB, callID, callAt+1000)
 	svc.autoOrdersFromCallsLocked()
-	if n := svc.pendingCountLocked(); n != 0 {
-		t.Fatalf("permanent non-client must be skipped, pending=%d", n)
+	if got := len(draftList(t, svc)); got != 0 {
+		t.Fatalf("repeat call after send created draft: %d", got)
 	}
+}
 
-	// Разовый «не клиент» для конкретного звонка — пропускаем только его.
-	state2 := svc.currentStateLocked()
-	st := asMap(state2["settings"])
-	st["non_clients_once"] = `["` + phoneMatchKey("+79490000002") + `:` + strconv.FormatInt(callAt+1000, 10) + `"]`
-	svc.snapshot, _ = json.Marshal(state2)
-	callID = insertCallTest(t, callsDB, "+79490000002", "", "missed", callAt+1000)
-	resolveCallTest(t, callsDB, callID, callAt+2000)
+func TestCallDraftSendAllKeepsInvalid(t *testing.T) {
+	svc, callsDB, callAt, _ := newDraftTestService(t, nil)
+
+	id1 := insertCallTest(t, callsDB, "+79161110001", "Первый адрес", "missed", callAt)
+	id2 := insertCallTest(t, callsDB, "+79161110002", "Второй адрес", "missed", callAt+1000)
+	resolveCallTest(t, callsDB, id1, callAt+30_000)
+	resolveCallTest(t, callsDB, id2, callAt+31_000)
 	svc.autoOrdersFromCallsLocked()
-	if n := svc.pendingCountLocked(); n != 0 {
-		t.Fatalf("one-time non-client call must be skipped, pending=%d", n)
+	if got := len(draftList(t, svc)); got != 2 {
+		t.Fatalf("drafts = %d, want 2", got)
 	}
-
-	// Следующий звонок с того же номера снова создаёт заказ.
-	callID = insertCallTest(t, callsDB, "+79490000002", "", "missed", callAt+60_000)
-	resolveCallTest(t, callsDB, callID, callAt+61_000)
-	svc.autoOrdersFromCallsLocked()
+	for _, d := range draftList(t, svc) {
+		if textOf(d["phone"]) == "+79161110002" {
+			d["addressText"] = ""
+			b, _ := json.Marshal(d)
+			svc.UpdateCallDraft(string(b))
+		}
+	}
+	svc.cfg.Token = ""
+	svc.SendAllCallDrafts()
+	left := draftList(t, svc)
+	if len(left) != 1 || textOf(left[0]["phone"]) != "+79161110002" {
+		t.Fatalf("after SendAll drafts = %v", left)
+	}
 	if n := svc.pendingCountLocked(); n != 1 {
-		t.Fatalf("next call must create order, pending=%d", n)
-	}
-	o := lastOutboxOrderData(t, svc)
-	if textOf(o["phone"]) != "+79490000002" || o["callAuto"] != true {
-		t.Fatalf("unexpected auto order: %v", o)
+		t.Fatalf("outbox orders = %d, want 1", n)
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,6 +19,17 @@ type callRecordRow struct {
 	IncomingAt int64
 	Processed  bool
 	ResolvedAt int64
+}
+
+// callDraftRow — черновик заказа из звонка. Хранится только на устройстве,
+// где приняли звонок, и попадает в общий список после ручной отправки.
+type callDraftRow struct {
+	ID        string
+	CallID    int64
+	Data      map[string]any
+	CreatedAt int64
+	UpdatedAt int64
+	Edited    bool
 }
 
 func callsTableHasColumn(db *sql.DB, col string) bool {
@@ -37,8 +49,8 @@ func callsTableHasColumn(db *sql.DB, col string) bool {
 	return false
 }
 
-// callRecordResolved: пропущенный звонок становится заказом только после
-// пере́звона клиенту (>= 10 с) или ручной отметки «Заказ принят».
+// callRecordResolved: пропущенный звонок становится черновиком только после
+// перезвона клиенту (>= 10 с) или ручной отметки «Заказ принят».
 func callRecordResolved(c callRecordRow) bool {
 	if strings.TrimSpace(c.Type) == "missed" {
 		return c.Processed || c.ResolvedAt > 0
@@ -46,33 +58,26 @@ func callRecordResolved(c callRecordRow) bool {
 	return strings.TrimSpace(c.Type) != ""
 }
 
-// autoOrdersFromCallsLocked создаёт черновики заказов из новых входящих
-// звонков Android (call_records.db). Работает офлайн: заказ кладётся в outbox.
-// Первый вызов только запоминает текущий максимум id, чтобы не поднимать
-// старую историю звонков.
-func (s *Service) autoOrdersFromCallsLocked() {
-	if s.cfg.Token == "" || len(s.snapshot) == 0 {
-		return
-	}
-	path := filepath.Join(s.dataDir, "call_records.db")
+func readCallRecords(dataDir string) []callRecordRow {
+	path := filepath.Join(dataDir, "call_records.db")
 	if _, err := os.Stat(path); err != nil {
-		return
+		return nil
 	}
 	cdb, err := sql.Open("sqlite3", path)
 	if err != nil {
-		return
+		return nil
 	}
 	defer cdb.Close()
 	cdb.SetMaxOpenConns(1)
-	hasResolved := callsTableHasColumn(cdb, "resolved_at")
 	selectSQL := `SELECT id, COALESCE(phone,''), COALESCE(name,''), COALESCE(type,''), COALESCE(incoming_at,0), COALESCE(processed,0), 0 FROM call_records ORDER BY id`
-	if hasResolved {
+	if callsTableHasColumn(cdb, "resolved_at") {
 		selectSQL = `SELECT id, COALESCE(phone,''), COALESCE(name,''), COALESCE(type,''), COALESCE(incoming_at,0), COALESCE(processed,0), COALESCE(resolved_at,0) FROM call_records ORDER BY id`
 	}
 	rows, err := cdb.Query(selectSQL)
 	if err != nil {
-		return
+		return nil
 	}
+	defer rows.Close()
 	var calls []callRecordRow
 	for rows.Next() {
 		var c callRecordRow
@@ -84,7 +89,19 @@ func (s *Service) autoOrdersFromCallsLocked() {
 			calls = append(calls, c)
 		}
 	}
-	rows.Close()
+	return calls
+}
+
+// autoOrdersFromCallsLocked создаёт черновики заказов из новых входящих
+// звонков Android (call_records.db). Черновик остаётся на этом устройстве
+// (call_drafts), пока диспетчер не отправит его в общий список.
+// Первый вызов только запоминает текущий максимум id, чтобы не поднимать
+// старую историю звонков.
+func (s *Service) autoOrdersFromCallsLocked() {
+	if s.cfg.Token == "" || len(s.snapshot) == 0 {
+		return
+	}
+	calls := readCallRecords(s.dataDir)
 	if len(calls) == 0 {
 		return
 	}
@@ -94,156 +111,219 @@ func (s *Service) autoOrdersFromCallsLocked() {
 		s.setKVInt64("autoCallLastID", maxID)
 		return
 	}
-	// autoCallLastID — порог старой истории; новые звонки выше него
-	// обрабатываются по мере разрешения (auto_call_done защищает от повторов).
 	lastID, _ := strconv.ParseInt(strings.TrimSpace(rawLast), 10, 64)
-	if lastID >= maxID {
-		return
-	}
 	state := s.currentStateLocked()
 	me := asMap(state["me"])
 	if me == nil || !isDispatcherUser(me) {
+		// Заказы из звонков ведёт только диспетчер/админ; история звонков
+		// за время без этой роли не поднимается.
+		if lastID < maxID {
+			s.setKVInt64("autoCallLastID", maxID)
+		}
 		return
 	}
-	done := map[int64]bool{}
-	if drows, derr := s.db.Query(`SELECT call_id FROM auto_call_done`); derr == nil {
-		for drows.Next() {
-			var id int64
-			if drows.Scan(&id) == nil {
-				done[id] = true
-			}
-		}
-		drows.Close()
+	s.refreshDraftLabelsLocked(&state, me, calls)
+	if lastID >= maxID {
+		return
 	}
-	markDone := func(id int64) {
-		_, _ = s.db.Exec(`INSERT OR IGNORE INTO auto_call_done(call_id) VALUES (?1)`, id)
-		done[id] = true
-	}
-	autoIDs := s.loadAutoCallOrderIDsLocked()
-	s.refreshAutoOrdersFromCallLabelsLocked(&state, me, calls, autoIDs)
+	oldest := nowMS() - 7*24*60*60*1000
 	for _, c := range calls {
-		if c.ID <= lastID || done[c.ID] {
+		if c.ID <= lastID || s.callDoneLocked(c.ID) {
 			continue
 		}
 		if !callRecordResolved(c) {
-			// Пропущенный звонок показывается в журнале, но в общие заказы
-			// не попадает до пере́звона клиенту или ручной отметки.
+			// Пропущенный звонок ждёт перезвона или отметки «Заказ принят».
+			continue
+		}
+		// Атомарно забираем звонок в обработку: второй экземпляр сервиса
+		// (фоновый синк WorkManager) не должен создать дубль.
+		res, err := s.db.Exec(`INSERT OR IGNORE INTO auto_call_done(call_id) VALUES (?1)`, c.ID)
+		if err != nil {
+			continue
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
 			continue
 		}
 		phone := strings.TrimSpace(c.Phone)
-		if phone == "" {
-			markDone(c.ID)
+		if phone == "" || c.IncomingAt < oldest {
 			continue
 		}
 		callAt := c.IncomingAt
 		if callAt <= 0 {
 			callAt = nowMS()
 		}
-		day := time.UnixMilli(callAt).In(time.FixedZone("MSK", 3*3600)).Format("2006-01-02")
+		callDay := time.UnixMilli(callAt).In(time.FixedZone("MSK", 3*3600)).Format("2006-01-02")
 		if callExcludedBySettings(state, phone, callAt) {
-			markDone(c.ID)
 			continue
 		}
-		if s.autoOrderActiveForDayLocked(phone, day, state) {
-			markDone(c.ID)
+		day := normalizeDeliveryDate(callDay, state)
+		// Повторный звонок не создаёт второй черновик, пока на этот день уже
+		// есть неотправленный черновик или активный заказ с тем же телефоном.
+		if s.callDraftExistsLocked(phone, day) || activeOrderForPhoneDay(state, phone, day) {
 			continue
 		}
-		data, err := buildCallOrderData(state, me, phone, c.Name, day, callAt, nowMS(), autoIDs)
+		data, err := buildCallOrderData(state, me, phone, c.Name, day, callAt, nowMS())
 		if err != nil {
 			continue
 		}
-		if err := s.enqueueMutationLocked("order", data); err != nil {
-			continue
-		}
-		orderID := textOf(data["id"])
-		autoIDs[orderID] = true
-		_, _ = s.db.Exec(
-			`INSERT OR REPLACE INTO auto_call_orders(call_id, phone, day, order_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)`,
-			c.ID, phone, day, orderID, nowMS(),
-		)
-		markDone(c.ID)
+		s.insertCallDraftLocked(data, c.ID)
 		state = s.currentStateLocked()
 	}
 }
 
-type autoCallLink struct {
-	CallID  int64
-	Phone   string
-	Day     string
-	OrderID string
+func (s *Service) callDoneLocked(callID int64) bool {
+	var one int
+	return s.db.QueryRow(`SELECT 1 FROM auto_call_done WHERE call_id = ?1`, callID).Scan(&one) == nil
 }
 
-// refreshAutoOrdersFromCallLabelsLocked подтягивает подпись контакта к уже
-// созданным черновикам: если оператор подписал новый номер позже звонка,
-// черновик (ещё не тронутый диспетчером) получает адрес и данные прошлого
-// заказа автоматически.
-func (s *Service) refreshAutoOrdersFromCallLabelsLocked(state *map[string]any, me map[string]any, calls []callRecordRow, autoIDs map[string]bool) {
-	rows, err := s.db.Query(`SELECT call_id, phone, day, order_id FROM auto_call_orders WHERE order_id <> ''`)
-	if err != nil {
-		return
+func (s *Service) callDraftExistsLocked(phone, day string) bool {
+	var one int
+	return s.db.QueryRow(`SELECT 1 FROM call_drafts WHERE phone = ?1 AND day = ?2 LIMIT 1`, phone, day).Scan(&one) == nil
+}
+
+// activeOrderForPhoneDay — есть ли уже активный заказ с этим телефоном на день
+// доставки (например, отправленный раньше черновик).
+func activeOrderForPhoneDay(state map[string]any, phone, day string) bool {
+	pk := phoneMatchKey(phone)
+	if pk == "" {
+		return false
 	}
-	var links []autoCallLink
-	for rows.Next() {
-		var l autoCallLink
-		if rows.Scan(&l.CallID, &l.Phone, &l.Day, &l.OrderID) == nil {
-			links = append(links, l)
+	for _, raw := range asSlice(state["orders"]) {
+		o := asMap(raw)
+		if o == nil || boolOf(o["deleted"]) {
+			continue
+		}
+		switch textOf(o["status"]) {
+		case "delivered", "cancelled":
+			continue
+		}
+		if textOf(o["deliveryDate"]) == day && phoneMatchKey(textOf(o["phone"])) == pk {
+			return true
 		}
 	}
-	rows.Close()
-	if len(links) == 0 {
-		return
+	return false
+}
+
+func (s *Service) callDraftsRevLocked() int64 {
+	return s.kvInt64Locked("callDraftsRev")
+}
+
+func (s *Service) bumpCallDraftsRevLocked() {
+	s.setKVInt64("callDraftsRev", s.callDraftsRevLocked()+1)
+}
+
+// callDraftsLocked — черновики для интерфейса, свежие сверху.
+func (s *Service) callDraftsLocked() []json.RawMessage {
+	out := make([]json.RawMessage, 0)
+	rows, err := s.db.Query(`SELECT data FROM call_drafts ORDER BY created_at DESC, id DESC`)
+	if err != nil {
+		return out
 	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw string
+		if rows.Scan(&raw) == nil && json.Valid([]byte(raw)) {
+			out = append(out, json.RawMessage(raw))
+		}
+	}
+	return out
+}
+
+func (s *Service) loadCallDraftRowsLocked() []callDraftRow {
+	var out []callDraftRow
+	rows, err := s.db.Query(`SELECT id, call_id, data, created_at, updated_at, edited FROM call_drafts ORDER BY created_at DESC, id DESC`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d callDraftRow
+		var raw string
+		var edited int
+		if rows.Scan(&d.ID, &d.CallID, &raw, &d.CreatedAt, &d.UpdatedAt, &edited) != nil {
+			continue
+		}
+		d.Data = decodeJSONMap([]byte(raw))
+		if d.Data == nil {
+			continue
+		}
+		d.Edited = edited != 0
+		out = append(out, d)
+	}
+	return out
+}
+
+func (s *Service) insertCallDraftLocked(data map[string]any, callID int64) bool {
+	id := strings.TrimSpace(textOf(data["id"]))
+	if id == "" {
+		return false
+	}
+	now := nowMS()
+	data["createdAt"] = now
+	data["updatedAt"] = now
+	b, err := json.Marshal(data)
+	if err != nil {
+		return false
+	}
+	res, err := s.db.Exec(
+		`INSERT OR IGNORE INTO call_drafts(id, call_id, phone, day, data, created_at, updated_at, edited) VALUES (?1,?2,?3,?4,?5,?6,?6,0)`,
+		id, callID, strings.TrimSpace(textOf(data["phone"])), strings.TrimSpace(textOf(data["deliveryDate"])), string(b), now,
+	)
+	if err != nil {
+		return false
+	}
+	n, _ := res.RowsAffected()
+	if n > 0 {
+		s.bumpCallDraftsRevLocked()
+	}
+	return n > 0
+}
+
+func (s *Service) saveCallDraftDataLocked(id string, data map[string]any, edited bool) bool {
+	b, err := json.Marshal(data)
+	if err != nil {
+		return false
+	}
+	_, err = s.db.Exec(`UPDATE call_drafts SET data = ?1, updated_at = ?2, edited = ?3 WHERE id = ?4`, string(b), nowMS(), edited, id)
+	if err != nil {
+		return false
+	}
+	s.bumpCallDraftsRevLocked()
+	return true
+}
+
+// refreshDraftLabelsLocked подтягивает подпись контакта к черновикам, которые
+// диспетчер ещё не редактировал: если номер подписали в телефонной книге
+// позже звонка, черновик получает адрес и данные прошлого заказа.
+func (s *Service) refreshDraftLabelsLocked(state *map[string]any, me map[string]any, calls []callRecordRow) {
+	drafts := s.loadCallDraftRowsLocked()
 	callByID := make(map[int64]callRecordRow, len(calls))
 	for _, c := range calls {
 		callByID[c.ID] = c
 	}
-	for _, l := range links {
-		c, ok := callByID[l.CallID]
+	for _, d := range drafts {
+		if d.CallID <= 0 || d.Edited {
+			continue
+		}
+		c, ok := callByID[d.CallID]
 		if !ok || strings.TrimSpace(c.Name) == "" {
 			continue
 		}
-		_, order := findEntityByID(asSlice((*state)["orders"]), l.OrderID)
-		if order == nil || boolOf(order["deleted"]) {
-			continue
-		}
-		if textOf(order["status"]) != "new" || textOf(order["courierId"]) != "" {
-			continue
-		}
-		// Автообновляем только нетронутый черновик: у него updatedAt == createdAt.
-		createdAt := intOf(order["createdAt"])
-		if createdAt == 0 || intOf(order["updatedAt"]) != createdAt {
-			continue
-		}
-		phone := strings.TrimSpace(c.Phone)
-		if phone == "" {
-			phone = l.Phone
-		}
-		if callExcludedBySettings(*state, phone, c.IncomingAt) {
-			continue
-		}
-		prepared, err := buildCallOrderData(*state, me, phone, c.Name, l.Day, c.IncomingAt, createdAt, autoIDs)
+		day := textOf(d.Data["deliveryDate"])
+		prepared, err := buildCallOrderData(*state, me, strings.TrimSpace(c.Phone), c.Name, day, c.IncomingAt, d.CreatedAt)
 		if err != nil {
 			continue
 		}
-		if v, ok := order["callAt"]; ok {
-			prepared["callAt"] = v
-		}
-		prepared["id"] = l.OrderID
-		prepared["createdBy"] = textOf(order["createdBy"])
-		prepared["createdAt"] = order["createdAt"]
-		prepared["updatedAt"] = order["createdAt"]
-		prepared["status"] = "new"
-		prepared["courierId"] = ""
-		prepared["deleted"] = false
-		if d := textOf(order["deliveryDate"]); d != "" {
-			prepared["deliveryDate"] = d
-		}
+		prepared["id"] = d.ID
+		prepared["createdAt"] = d.CreatedAt
+		prepared["updatedAt"] = d.CreatedAt
+		prepared["deliveryDate"] = day
 		changed := false
 		for k, v := range prepared {
 			if k == "id" || k == "createdAt" || k == "updatedAt" {
 				continue
 			}
-			if !jsonEqual(order[k], v) {
+			if !jsonEqual(d.Data[k], v) {
 				changed = true
 				break
 			}
@@ -251,49 +331,189 @@ func (s *Service) refreshAutoOrdersFromCallLabelsLocked(state *map[string]any, m
 		if !changed {
 			continue
 		}
-		if err := s.enqueueMutationLocked("order", prepared); err != nil {
-			continue
+		if s.saveCallDraftDataLocked(d.ID, prepared, false) {
+			*state = s.currentStateLocked()
 		}
-		*state = s.currentStateLocked()
 	}
 }
 
-func (s *Service) loadAutoCallOrderIDsLocked() map[string]bool {
-	out := map[string]bool{}
-	rows, err := s.db.Query(`SELECT order_id FROM auto_call_orders WHERE order_id <> ''`)
+func (s *Service) callDraftDataLocked(id string) (map[string]any, error) {
+	var raw string
+	if err := s.db.QueryRow(`SELECT data FROM call_drafts WHERE id = ?1`, id).Scan(&raw); err != nil {
+		return nil, errors.New("черновик не найден")
+	}
+	data := decodeJSONMap([]byte(raw))
+	if data == nil {
+		return nil, errors.New("черновик не найден")
+	}
+	return data, nil
+}
+
+// sendCallDraftLocked превращает черновик в обычный заказ: операция уходит в
+// очередь и синхронизируется всем диспетчерам.
+func (s *Service) sendCallDraftLocked(id string) error {
+	id = strings.TrimSpace(id)
+	data, err := s.callDraftDataLocked(id)
 	if err != nil {
-		return out
+		return err
+	}
+	state := s.currentStateLocked()
+	me := asMap(state["me"])
+	now := nowMS()
+	today := normalizeDeliveryDate(businessToday(state), state)
+	// Черновик отправлен позже своего дня — заказ уходит на ближайший рабочий.
+	if d := strings.TrimSpace(textOf(data["deliveryDate"])); d == "" || d < today {
+		data["deliveryDate"] = today
+	}
+	if strings.TrimSpace(textOf(data["addressText"])) == "" {
+		return errors.New("укажите адрес")
+	}
+	data["status"] = "new"
+	if strings.TrimSpace(textOf(data["courierId"])) != "" {
+		data["status"] = "assigned"
+	}
+	data["routeSeq"] = int64(0)
+	data["deleted"] = false
+	data["createdBy"] = textOf(me["id"])
+	data["createdAt"] = now
+	data["updatedAt"] = now
+	delete(data, "copyOf")
+	if err := s.enqueueMutationLocked("order", data); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM call_drafts WHERE id = ?1`, id); err == nil {
+		s.bumpCallDraftsRevLocked()
+	}
+	return nil
+}
+
+func (s *Service) callDraftIDsLocked() []string {
+	ids := make([]string, 0)
+	rows, err := s.db.Query(`SELECT id FROM call_drafts ORDER BY created_at ASC, id ASC`)
+	if err != nil {
+		return ids
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		if rows.Scan(&id) == nil && id != "" {
-			out[id] = true
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
 		}
 	}
-	return out
+	return ids
 }
 
-// autoOrderActiveForDayLocked — не создаём второй черновик на тот же номер в
-// тот же день, пока прошлый черновик ещё актуален (не доставлен/не отменён).
-func (s *Service) autoOrderActiveForDayLocked(phone, day string, state map[string]any) bool {
-	var orderID string
-	err := s.db.QueryRow(
-		`SELECT order_id FROM auto_call_orders WHERE phone = ?1 AND day = ?2 ORDER BY created_at DESC LIMIT 1`,
-		phone, day,
-	).Scan(&orderID)
-	if err != nil || orderID == "" {
-		return false
+// SendCallDraft — отправить черновик в общий список.
+func (s *Service) SendCallDraft(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.sendCallDraftLocked(id); err != nil {
+		s.lastErr = "черновик: " + err.Error()
 	}
-	_, o := findEntityByID(asSlice(state["orders"]), orderID)
-	if o == nil {
-		return false
+	if s.cfg.Token != "" {
+		s.syncLocked()
 	}
-	if boolOf(o["deleted"]) {
-		return false
+	return s.stateJSONLocked()
+}
+
+// SendAllCallDrafts — отправить в общий список все черновики; черновики с
+// ошибкой (например, без адреса) остаются на экране.
+func (s *Service) SendAllCallDrafts() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var lastErr error
+	for _, id := range s.callDraftIDsLocked() {
+		if err := s.sendCallDraftLocked(id); err != nil {
+			lastErr = err
+		}
 	}
-	status := textOf(o["status"])
-	return status != "delivered" && status != "cancelled"
+	if lastErr != nil {
+		s.lastErr = "черновик: " + lastErr.Error()
+	}
+	if s.cfg.Token != "" {
+		s.syncLocked()
+	}
+	return s.stateJSONLocked()
+}
+
+// UpdateCallDraft — сохранить изменённый черновик.
+func (s *Service) UpdateCallDraft(dataJSON string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var data map[string]any
+	if err := json.Unmarshal([]byte(dataJSON), &data); err != nil || data == nil {
+		s.lastErr = "некорректные данные черновика"
+		return s.stateJSONLocked()
+	}
+	id := strings.TrimSpace(textOf(data["id"]))
+	cur, err := s.callDraftDataLocked(id)
+	if err != nil {
+		s.lastErr = "черновик: " + err.Error()
+		return s.stateJSONLocked()
+	}
+	merged := cloneMap(cur)
+	for k, v := range data {
+		merged[k] = v
+	}
+	merged["id"] = id
+	merged["status"] = "new"
+	merged["deleted"] = false
+	merged["createdAt"] = cur["createdAt"]
+	merged["updatedAt"] = nowMS()
+	if !s.saveCallDraftDataLocked(id, merged, true) {
+		s.lastErr = "черновик: не удалось сохранить"
+	}
+	return s.stateJSONLocked()
+}
+
+// CopyCallDraft — копия черновика с тем же телефоном (заказ на другой адрес).
+func (s *Service) CopyCallDraft(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	srcID := strings.TrimSpace(id)
+	src, err := s.callDraftDataLocked(srcID)
+	if err != nil {
+		s.lastErr = "черновик: " + err.Error()
+		return s.stateJSONLocked()
+	}
+	now := nowMS()
+	dst := cloneMap(src)
+	dst["id"] = newLocalID("o")
+	dst["createdAt"] = now
+	dst["updatedAt"] = now
+	dst["copyOf"] = srcID
+	dst["status"] = "new"
+	dst["deleted"] = false
+	dst["courierId"] = ""
+	dst["routeSeq"] = int64(0)
+	b, err := json.Marshal(dst)
+	if err != nil {
+		s.lastErr = "черновик: не удалось скопировать"
+		return s.stateJSONLocked()
+	}
+	_, err = s.db.Exec(
+		`INSERT INTO call_drafts(id, call_id, phone, day, data, created_at, updated_at, edited) VALUES (?1, 0, ?2, ?3, ?4, ?5, ?5, 0)`,
+		textOf(dst["id"]), strings.TrimSpace(textOf(src["phone"])), strings.TrimSpace(textOf(src["deliveryDate"])), string(b), now,
+	)
+	if err != nil {
+		s.lastErr = "черновик: не удалось скопировать"
+		return s.stateJSONLocked()
+	}
+	s.bumpCallDraftsRevLocked()
+	return s.stateJSONLocked()
+}
+
+// DeleteCallDraft — удалить черновик (заказ по нему не создаётся).
+func (s *Service) DeleteCallDraft(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`DELETE FROM call_drafts WHERE id = ?1`, strings.TrimSpace(id))
+	if err == nil {
+		if n, _ := res.RowsAffected(); n > 0 {
+			s.bumpCallDraftsRevLocked()
+		}
+	}
+	return s.stateJSONLocked()
 }
 
 func phoneMatchKey(raw string) string {
@@ -430,7 +650,7 @@ func callExcludedBySettings(state map[string]any, phone string, callAt int64) bo
 	return false
 }
 
-func buildCallOrderData(state, me map[string]any, phone, contactName, day string, callAt, now int64, autoIDs map[string]bool) (map[string]any, error) {
+func buildCallOrderData(state, me map[string]any, phone, contactName, day string, callAt, now int64) (map[string]any, error) {
 	phone = strings.TrimSpace(phone)
 	label := strings.TrimSpace(contactName)
 	addr := findAddressByPhoneOrLabel(state, phone, label)
@@ -448,7 +668,7 @@ func buildCallOrderData(state, me map[string]any, phone, contactName, day string
 	var prevKey int64 = -1
 	for _, raw := range asSlice(state["orders"]) {
 		o := asMap(raw)
-		if o == nil || boolOf(o["deleted"]) || autoIDs[textOf(o["id"])] {
+		if o == nil || boolOf(o["deleted"]) {
 			continue
 		}
 		match := false

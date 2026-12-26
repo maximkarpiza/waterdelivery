@@ -858,6 +858,7 @@ button {
   backdrop-filter: blur(10px);
 }
 .m-nav-item {
+  position: relative;
   flex: 1;
   border: 0;
   background: transparent;
@@ -884,6 +885,27 @@ button {
   height: 20px;
   font-size: 19px;
   line-height: 1;
+}
+.m-nav-badge {
+  position: absolute;
+  top: 4px;
+  left: calc(50% + 7px);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--m-accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+.m-drafts-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
 }
 
 .m-sheet-bg {
