@@ -955,6 +955,7 @@ const orderForm = reactive<AnyObj>({
 const editingOrder = ref<AnyObj | null>(null);
 const editingDraftId = ref("");
 const keepFormPhone = ref(false);
+const priceCustom = ref(false);
 const deliveryDateInput = ref<HTMLInputElement | null>(null);
 const bottleButtonsRow = ref<HTMLElement | null>(null);
 const bottleButtonCount = ref(7);
@@ -1057,6 +1058,10 @@ function recalcForm() {
   orderForm.depositBottles = db;
   orderForm.deposit = db * dep;
   const pumpSum = pq * pump;
+  const tariff = tariffPerBottle(b);
+  if (!priceCustom.value && orderForm.kind !== "exchange") {
+    orderForm.pricePerBottle = tariff > 0 ? tariff : null;
+  }
   if (orderForm.kind === "exchange") {
     orderForm.priceTotal = pumpSum;
     return;
@@ -1064,8 +1069,19 @@ function recalcForm() {
   const pb =
     orderForm.pricePerBottle != null && orderForm.pricePerBottle !== ""
       ? Number(orderForm.pricePerBottle)
-      : tariffPerBottle(b);
+      : tariff;
   orderForm.priceTotal = pb * b + pumpSum;
+}
+function onPriceInput(e: Event) {
+  const raw = (e.target as HTMLInputElement).value;
+  priceCustom.value = true;
+  orderForm.pricePerBottle = raw === "" ? null : Number(raw);
+  recalcForm();
+}
+function clearPrice() {
+  priceCustom.value = true;
+  orderForm.pricePerBottle = null;
+  recalcForm();
 }
 
 const ORDER_DEFAULT_FIELDS_M = [
@@ -1200,6 +1216,8 @@ function applyKnownDefaultsMobile(a: AnyObj) {
       autoFillBaselineMobile = { ...autoFillBaselineMobile, [key]: known[key] };
     }
   }
+  priceCustom.value =
+    orderForm.pricePerBottle != null && orderForm.pricePerBottle !== "";
   recalcForm();
 }
 function onMobileAddressInput(e: Event) {
@@ -1255,8 +1273,9 @@ function openNewOrder() {
   });
   addressQuery.value = "";
   activeOrder.value = null;
-  autoFillBaselineMobile = JSON.parse(JSON.stringify(orderForm));
+  priceCustom.value = false;
   recalcForm();
+  autoFillBaselineMobile = JSON.parse(JSON.stringify(orderForm));
   sheet.value = "new";
 }
 function openOrder(o: AnyObj) {
@@ -1277,6 +1296,12 @@ function openEditOrder(o: AnyObj) {
   }
   addressQuery.value = orderForm.addressText || "";
   showSuggest.value = false;
+  priceCustom.value =
+    orderForm.pricePerBottle != null && orderForm.pricePerBottle !== "";
+  if (!priceCustom.value) {
+    const b = Math.max(0, Math.round(Number(orderForm.bottles) || 0));
+    orderForm.pricePerBottle = tariffPerBottle(b);
+  }
   autoFillBaselineMobile = JSON.parse(JSON.stringify(orderForm));
   if (orderForm.priceTotal == null) recalcForm();
   sheet.value = "new";
@@ -3889,22 +3914,39 @@ onUnmounted(() => {
               />
             </div>
             <div>
-              <label class="m-label">Цена за 1 бутыль (пусто — тариф)</label>
+              <label class="m-label">Цена за бут., ₽</label>
+              <div class="m-price-wrap">
+                <input
+                  :value="orderForm.pricePerBottle ?? ''"
+                  type="number"
+                  class="m-input m-price-input"
+                  placeholder="по тарифу"
+                  @input="onPriceInput"
+                />
+                <button
+                  v-if="
+                    orderForm.pricePerBottle !== null &&
+                    orderForm.pricePerBottle !== ''
+                  "
+                  type="button"
+                  class="m-price-clear"
+                  title="Очистить цену"
+                  aria-label="Очистить цену"
+                  @click="clearPrice"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            <div>
+              <label class="m-label">Сумма заказа, ₽</label>
               <input
-                v-model="orderForm.pricePerBottle"
+                v-model.number="orderForm.priceTotal"
                 type="number"
                 class="m-input"
-                placeholder="по тарифу"
-                @input="recalcForm"
               />
             </div>
           </div>
-          <label class="m-label">Сумма заказа, ₽</label>
-          <input
-            v-model.number="orderForm.priceTotal"
-            type="number"
-            class="m-input"
-          />
           <label class="m-label">Примечание</label>
           <input
             v-model="orderForm.note"

@@ -952,6 +952,31 @@ button {
   padding-right: 4px;
   font-size: 13px;
 }
+.m-price-wrap {
+  position: relative;
+}
+.m-price-input {
+  padding-right: 36px;
+}
+.m-price-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--m-surface-2);
+  color: var(--m-muted);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0;
+}
 
 .m-nav {
   position: fixed;
