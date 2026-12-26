@@ -3985,6 +3985,12 @@ onUnmounted(() => {
                   >⌄</span
                 >
               </button>
+              <label
+                class="m-check-inline m-send-phone-check m-send-phone-always"
+              >
+                <input v-model="orderForm.sendPhone" type="checkbox" />
+                Нужен номер
+              </label>
               <div v-if="contactOpen" class="m-contact-body">
                 <label class="m-label">Телефон</label>
                 <input
@@ -3994,10 +4000,6 @@ onUnmounted(() => {
                   placeholder="+7…"
                   @input="keepFormPhone = true"
                 />
-                <label class="m-check-inline m-send-phone-check">
-                  <input v-model="orderForm.sendPhone" type="checkbox" />
-                  Нужен номер
-                </label>
                 <div v-if="lastCallForOrderForm" class="m-last-call">
                   <span>
                     Последний звонок:

@@ -1047,6 +1047,12 @@ html[data-theme="dark"] .m-dd-menu {
   margin-left: 0;
   margin-top: 8px;
 }
+.m-send-phone-always {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--m-surface-2);
+}
 .m-form-scroll {
   display: flex;
   flex-direction: column;
