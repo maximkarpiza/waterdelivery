@@ -947,20 +947,7 @@ const orderForm = reactive<AnyObj>({
 const editingOrder = ref<AnyObj | null>(null);
 const editingDraftId = ref("");
 const keepFormPhone = ref(false);
-const showDistrictSuggest = ref(false);
 const deliveryDateInput = ref<HTMLInputElement | null>(null);
-const districtSuggestions = computed<string[]>(() => {
-  const q = normAddr(String(orderForm.district || ""));
-  const names = Array.from(
-    new Set(
-      districts.value
-        .map((d: AnyObj) => String(d.name || "").trim())
-        .filter(Boolean),
-    ),
-  );
-  if (!q) return names.slice(0, 8);
-  return names.filter((n) => normAddr(n).includes(q)).slice(0, 8);
-});
 const DELIVERY_WEEKDAYS = [
   "Воскресенье",
   "Понедельник",
@@ -994,10 +981,6 @@ const quickDeliveryOptions = computed<
 const quickDeliveryDates = computed(() =>
   quickDeliveryOptions.value.map((o) => o.date),
 );
-function pickDistrict(name: string) {
-  orderForm.district = name;
-  showDistrictSuggest.value = false;
-}
 function openDeliveryCalendar() {
   const el = deliveryDateInput.value;
   if (!el) return;
@@ -3716,30 +3699,24 @@ onUnmounted(() => {
           <div class="m-form-grid">
             <div>
               <label class="m-label">Район</label>
-              <div class="m-addr-wrap">
-                <input
-                  v-model="orderForm.district"
-                  class="m-input"
-                  placeholder="Начните вводить район…"
-                  @focus="showDistrictSuggest = true"
-                  @input="showDistrictSuggest = true"
-                  @blur="showDistrictSuggest = false"
-                />
-                <div
-                  v-if="showDistrictSuggest && districtSuggestions.length"
-                  class="m-suggest"
+              <select v-model="orderForm.district" class="m-input">
+                <option value="">— не выбран —</option>
+                <option v-for="d in districts" :key="d.id" :value="d.name">
+                  {{ d.name }}
+                </option>
+                <option
+                  v-if="
+                    orderForm.district &&
+                    !districts.some(
+                      (d: AnyObj) =>
+                        String(d.name || '') === orderForm.district,
+                    )
+                  "
+                  :value="orderForm.district"
                 >
-                  <button
-                    v-for="name in districtSuggestions"
-                    :key="name"
-                    type="button"
-                    class="m-suggest-row"
-                    @mousedown.prevent="pickDistrict(name)"
-                  >
-                    <b>{{ name }}</b>
-                  </button>
-                </div>
-              </div>
+                  {{ orderForm.district }}
+                </option>
+              </select>
             </div>
             <div>
               <label class="m-label">Курьер</label>
