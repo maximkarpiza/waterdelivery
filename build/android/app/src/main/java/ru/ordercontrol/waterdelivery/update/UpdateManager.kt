@@ -1,9 +1,12 @@
 package ru.ordercontrol.waterdelivery.update
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import org.json.JSONObject
@@ -14,6 +17,9 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class UpdateInfo(
     val versionName: String,
@@ -382,15 +388,54 @@ object ApkInstaller {
         context.startActivity(intent)
     }
 
-    fun install(context: Context, apk: File): Boolean {
+    /**
+     * Запуск системного установщика. Только из Activity на UI-потоке:
+     * запуск из applicationContext/фонового потока на Android 10+ может
+     * «стартовать» интент без видимого диалога установки.
+     */
+    fun install(activity: Activity, apk: File): Boolean {
         if (!apk.isFile) return false
-        if (!canInstall(context)) return false
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!canInstall(activity)) return false
+        val uri = try {
+            FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", apk)
+        } catch (_: Exception) {
+            return false
         }
-        context.startActivity(intent)
-        return true
+        val mime = "application/vnd.android.package-archive"
+        val intents = listOf(
+            Intent(Intent.ACTION_VIEW),
+            Intent(Intent.ACTION_INSTALL_PACKAGE),
+        ).map { base ->
+            base.apply {
+                setDataAndType(uri, mime)
+                clipData = ClipData.newUri(activity.contentResolver, apk.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        val intent = intents.firstOrNull { it.resolveActivity(activity.packageManager) != null }
+            ?: return false
+        val launched = AtomicBoolean(false)
+        val done = CountDownLatch(1)
+        val run = {
+            try {
+                activity.startActivity(intent)
+                launched.set(true)
+            } catch (_: Exception) {
+                launched.set(false)
+            } finally {
+                done.countDown()
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            run()
+        } else {
+            activity.runOnUiThread(run)
+        }
+        try {
+            done.await(4, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+        }
+        return launched.get()
     }
 }

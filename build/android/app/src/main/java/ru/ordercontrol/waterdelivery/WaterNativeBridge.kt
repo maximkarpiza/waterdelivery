@@ -169,8 +169,15 @@ class WaterNativeBridge(private val activity: Activity) {
                     "apkPath" to apk.absolutePath,
                     "versionName" to info.versionName,
                 ).toString()
+            } else if (!ApkInstaller.install(activity, apk)) {
+                jsonOf(
+                    "ok" to false,
+                    "status" to "install_not_started",
+                    "error" to "Системный установщик не открылся — попробуйте ещё раз или установите APK из файла",
+                    "apkPath" to apk.absolutePath,
+                    "versionName" to info.versionName,
+                ).toString()
             } else {
-                ApkInstaller.install(context, apk)
                 jsonOf(
                     "ok" to true,
                     "status" to "install_started",
