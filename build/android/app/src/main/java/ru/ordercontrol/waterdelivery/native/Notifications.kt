@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -17,21 +19,37 @@ import com.wails.app.R
 /** Канал уведомлений и показ уведомлений о новых заказах/сводке. */
 object Notifications {
 
-    const val CHANNEL_ID = "water_orders"
+    // Новый ID канала нужен, чтобы Android применил новый звук к уже
+    // установленным приложениям (звук существующего канала не меняется).
+    const val CHANNEL_ID = "water_orders_v2"
+    private const val LEGACY_CHANNEL_ID = "water_orders"
     private const val CHANNEL_NAME = "Заказы и сводки"
+
+    private fun soundUri(context: Context): Uri =
+        Uri.parse("android.resource://${context.packageName}/${R.raw.water_notify}")
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                val sound = soundUri(context)
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
                 val channel = NotificationChannel(
                     CHANNEL_ID,
                     CHANNEL_NAME,
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
                     description = "Уведомления о новых заказах и сводках"
+                    setSound(sound, attrs)
                 }
                 manager.createNotificationChannel(channel)
+            }
+            // Убираем старый канал с системным звуком, чтобы не было дубля в настройках.
+            if (manager.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
+                manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
             }
         }
     }
@@ -66,6 +84,7 @@ object Notifications {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setSound(soundUri(context))
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()
