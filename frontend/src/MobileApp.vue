@@ -14,6 +14,7 @@ const state = reactive<AnyObj>({
   lastSyncAt: 0,
   lastError: "",
 });
+const stateLoaded = ref(false);
 
 const authMode = ref<"staff" | "admin">("staff");
 const reqName = ref("");
@@ -88,6 +89,7 @@ async function refresh() {
     const raw = await Svc.GetState();
     if (epoch !== Svc.mutationCounter()) return;
     applyState(raw);
+    stateLoaded.value = true;
   } catch (e) {
     console.error("refresh", e);
   }
@@ -740,7 +742,9 @@ function addressLabel(a: AnyObj) {
 }
 
 // ---------- Шторка заказа ----------
-const sheet = ref<"order" | "new" | "calls" | "expense" | "limit" | null>(null);
+const sheet = ref<
+  "order" | "new" | "calls" | "expense" | "limit" | "staff-form" | null
+>(null);
 const activeOrder = ref<AnyObj | null>(null);
 const addressQuery = ref("");
 const showSuggest = ref(false);
@@ -1604,6 +1608,115 @@ const staffUsers = computed<AnyObj[]>(() =>
 function isAdminRole(u: AnyObj): boolean {
   return (u.roles || []).includes("admin");
 }
+const staffRoleLabels: Record<string, string> = {
+  dispatcher: "Диспетчер",
+  courier: "Курьер",
+  helper: "Помощник",
+  admin: "Администратор",
+};
+const staffEditing = ref(false);
+const staffSaving = ref(false);
+const staffForm = reactive<AnyObj>({
+  id: "",
+  name: "",
+  login: "",
+  password: "",
+  roles: ["dispatcher"],
+  ratePerBottle: 0,
+  showPhone: true,
+  showKanban: true,
+  courierId: "",
+});
+async function openStaffForm(u: AnyObj | null = null) {
+  if (!(await ensureAdminUnlocked())) return;
+  staffEditing.value = !!u;
+  Object.assign(staffForm, {
+    id: u?.id || uid("u"),
+    name: u?.name || "",
+    login: u?.login || "",
+    password: "",
+    roles: u?.roles?.length ? [...u.roles] : ["dispatcher"],
+    ratePerBottle: Number(u?.ratePerBottle) || 0,
+    showPhone: u?.permissions?.show_phone !== false,
+    showKanban: u?.permissions?.kanban !== false,
+    courierId: u?.courierId || "",
+  });
+  sheet.value = "staff-form";
+}
+function toggleStaffFormRole(role: string) {
+  const roles: string[] = staffForm.roles;
+  const i = roles.indexOf(role);
+  if (i >= 0) roles.splice(i, 1);
+  else roles.push(role);
+}
+async function saveStaffForm() {
+  if (staffSaving.value) return;
+  const name = String(staffForm.name || "").trim();
+  const login = String(staffForm.login || "").trim();
+  const password = String(staffForm.password || "");
+  if (!name) {
+    showToast("Укажите имя сотрудника");
+    return;
+  }
+  if (!login) {
+    showToast("Укажите логин сотрудника");
+    return;
+  }
+  if (!staffEditing.value && password.length < 4) {
+    showToast("Задайте пароль не короче 4 символов");
+    return;
+  }
+  if (staffEditing.value && password && password.length < 4) {
+    showToast("Пароль должен быть не короче 4 символов");
+    return;
+  }
+  if (!staffForm.roles.length) {
+    showToast("Выберите хотя бы одну роль");
+    return;
+  }
+  const prev = users.value.find((u: AnyObj) => u.id === staffForm.id);
+  const perms: AnyObj = {
+    ...(prev?.permissions || {}),
+    show_phone: !!staffForm.showPhone,
+  };
+  if (staffForm.roles.includes("courier"))
+    perms.kanban = staffForm.showKanban !== false;
+  const base: AnyObj = {
+    id: staffForm.id,
+    name,
+    login,
+    roles: [...staffForm.roles],
+    ratePerBottle: Number(staffForm.ratePerBottle) || 0,
+    courierId: staffForm.roles.includes("helper")
+      ? staffForm.courierId || ""
+      : "",
+    permissions: perms,
+    updatedAt: Date.now(),
+  };
+  staffSaving.value = true;
+  try {
+    let raw: string;
+    if (staffEditing.value) {
+      if (password) base.password = password;
+      raw = await Svc.Mutate("user", JSON.stringify(base));
+    } else {
+      base.password = password;
+      raw = await Svc.Mutate("user_create", JSON.stringify(base));
+    }
+    const st = JSON.parse(raw);
+    applyState(raw);
+    if (st?.lastError) {
+      showToast(st.lastError);
+      return;
+    }
+    sheet.value = null;
+    showToast(staffEditing.value ? "Сотрудник сохранён" : "Сотрудник создан");
+  } catch {
+    showToast("Не удалось сохранить сотрудника");
+  } finally {
+    staffSaving.value = false;
+  }
+}
 function toggleReqRole(u: AnyObj, role: string) {
   if (!reqForms[u.id]) reqForms[u.id] = { roles: ["dispatcher"] };
   const roles: string[] = reqForms[u.id].roles;
@@ -1817,7 +1930,7 @@ onMounted(async () => {
   } else activeTab.value = "more";
   adminUnlocked.value = false;
   timer = window.setInterval(() => {
-    if (state.hasToken) void refresh();
+    if (!stateLoaded.value || state.hasToken) void refresh();
   }, 4000);
 });
 onUnmounted(() => {
@@ -1829,8 +1942,22 @@ onUnmounted(() => {
 
 <template>
   <div class="m-app">
+    <!-- ===== Загрузка состояния ===== -->
+    <div v-if="!stateLoaded" class="m-auth">
+      <div class="m-auth-card">
+        <div class="m-brand">
+          <span class="m-logo">💧</span>
+          <div>
+            <b>Доставка воды</b>
+            <small>рабочее место</small>
+          </div>
+        </div>
+        <p class="m-lead">Загрузка данных<WaitDots /></p>
+      </div>
+    </div>
+
     <!-- ===== Вход ===== -->
-    <div v-if="!state.hasToken || !me || !me.id" class="m-auth">
+    <div v-else-if="!state.hasToken" class="m-auth">
       <div class="m-auth-card">
         <div class="m-brand">
           <span class="m-logo">💧</span>
@@ -1910,6 +2037,21 @@ onUnmounted(() => {
           </button>
         </template>
         <div v-if="authError" class="m-error">{{ authError }}</div>
+      </div>
+    </div>
+
+    <!-- ===== Загрузка аккаунта (токен уже есть) ===== -->
+    <div v-else-if="!me || !me.id" class="m-auth">
+      <div class="m-auth-card">
+        <div class="m-brand">
+          <span class="m-logo">💧</span>
+          <div>
+            <b>Доставка воды</b>
+            <small>рабочее место</small>
+          </div>
+        </div>
+        <p class="m-lead">Загружаю данные аккаунта<WaitDots /></p>
+        <button class="m-btn primary wide" @click="refresh">Повторить</button>
       </div>
     </div>
 
@@ -2660,6 +2802,17 @@ onUnmounted(() => {
               </article>
             </template>
             <template v-else-if="adminTab === 'staff'">
+              <button
+                class="m-btn primary wide"
+                style="margin: 0 0 10px"
+                @click="openStaffForm(null)"
+              >
+                + Добавить сотрудника
+              </button>
+              <div v-if="!staffUsers.length" class="m-empty">
+                <b>Сотрудников нет</b>
+                <span>Добавьте сотрудника с логином и паролем.</span>
+              </div>
               <article
                 v-for="u in staffUsers"
                 :key="u.id"
@@ -2672,24 +2825,46 @@ onUnmounted(() => {
                   }}</span>
                 </div>
                 <div class="m-meta">
-                  <span>{{ (u.roles || []).join(", ") }}</span>
+                  <span>{{
+                    (u.roles || [])
+                      .map((r: string) => staffRoleLabels[r] || r)
+                      .join(", ")
+                  }}</span>
                   <span v-if="u.ratePerBottle"
                     >ставка {{ u.ratePerBottle }} ₽</span
                   >
+                  <span v-if="u.login">логин: {{ u.login }}</span>
                 </div>
-                <div class="m-card-actions">
-                  <button class="m-btn small soft" @click="toggleAdminRole(u)">
-                    {{ isAdminRole(u) ? "Снять админа" : "Сделать админом" }}
+                <div class="staff-actions">
+                  <button
+                    class="m-btn small soft"
+                    title="Изменить сотрудника"
+                    @click="openStaffForm(u)"
+                  >
+                    Изменить
                   </button>
                   <button
                     class="m-btn small ghost"
+                    :title="
+                      isAdminRole(u)
+                        ? 'Снять роль администратора'
+                        : 'Сделать администратором'
+                    "
+                    @click="toggleAdminRole(u)"
+                  >
+                    {{ isAdminRole(u) ? "Снять" : "Админ" }}
+                  </button>
+                  <button
+                    class="m-btn small ghost"
+                    title="Сбросить доступ (все сессии будут завершены)"
                     @click="resetUserSession(u)"
                   >
-                    Сбросить доступ
+                    Сброс
                   </button>
                   <button
                     v-if="u.id !== me?.id"
                     class="m-btn small ghost"
+                    title="Удалить сотрудника"
                     @click="deleteUser(u)"
                   >
                     Удалить
@@ -3331,6 +3506,103 @@ onUnmounted(() => {
           >
             Сохранить трату
           </button>
+        </template>
+
+        <!-- Сотрудник -->
+        <template v-else-if="sheet === 'staff-form'">
+          <div class="m-sheet-head">
+            <b>{{ staffEditing ? "Сотрудник" : "Новый сотрудник" }}</b>
+            <button class="m-icon-btn" @click="closeSheet">✕</button>
+          </div>
+          <label class="m-label">Имя (как будет в интерфейсе)</label>
+          <input
+            v-model="staffForm.name"
+            class="m-input"
+            placeholder="Сергей Петрович"
+          />
+          <label class="m-label">Логин для входа</label>
+          <input
+            v-model="staffForm.login"
+            class="m-input"
+            placeholder="sergey"
+            autocomplete="off"
+            autocapitalize="none"
+          />
+          <label class="m-label">{{
+            staffEditing
+              ? "Новый пароль (пусто — не менять)"
+              : "Пароль для входа"
+          }}</label>
+          <input
+            v-model="staffForm.password"
+            type="password"
+            class="m-input"
+            :placeholder="staffEditing ? 'не менять' : 'не короче 4 символов'"
+            autocomplete="new-password"
+          />
+          <label class="m-label">Роли</label>
+          <div class="m-chips-wrap">
+            <button
+              v-for="(lbl, role) in staffRoleLabels"
+              :key="role"
+              type="button"
+              class="m-chip"
+              :class="{ on: staffForm.roles.includes(role) }"
+              @click="toggleStaffFormRole(role)"
+            >
+              {{ lbl }}
+            </button>
+          </div>
+          <p v-if="staffForm.roles.includes('admin')" class="m-hint">
+            Пароль администратора — это пароль входа этого сотрудника.
+          </p>
+          <label class="m-label">Ставка за бутыль, ₽</label>
+          <input
+            v-model.number="staffForm.ratePerBottle"
+            type="number"
+            min="0"
+            inputmode="decimal"
+            class="m-input"
+          />
+          <label class="m-check-inline" style="margin-top: 10px">
+            <input v-model="staffForm.showPhone" type="checkbox" />
+            Видит телефон клиента
+          </label>
+          <label
+            v-if="staffForm.roles.includes('courier')"
+            class="m-check-inline"
+          >
+            <input v-model="staffForm.showKanban" type="checkbox" />
+            Показывать столбик в канбане
+          </label>
+          <template v-if="staffForm.roles.includes('helper')">
+            <label class="m-label">Помощник привязан к курьеру</label>
+            <select v-model="staffForm.courierId" class="m-input">
+              <option value="">—</option>
+              <option
+                v-for="c in couriers.filter(
+                  (x: AnyObj) => x.id !== staffForm.id,
+                )"
+                :key="c.id"
+                :value="c.id"
+              >
+                {{ c.name }}
+              </option>
+            </select>
+          </template>
+          <div class="m-btn-row">
+            <button class="m-btn ghost grow" @click="closeSheet">Отмена</button>
+            <button
+              class="m-btn primary grow"
+              :disabled="staffSaving"
+              @click="saveStaffForm"
+            >
+              <template v-if="staffSaving">Сохраняю<WaitDots /></template>
+              <template v-else>{{
+                staffEditing ? "Сохранить" : "Создать"
+              }}</template>
+            </button>
+          </div>
         </template>
       </div>
     </div>

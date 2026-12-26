@@ -23,6 +23,7 @@ const appState = ref<AnyObj>({
   lastSyncAt: 0,
   lastError: "",
 });
+const stateLoaded = ref(false);
 const snapshot = computed<AnyObj | null>(() => appState.value.snapshot || null);
 const me = computed<AnyObj | null>(() => snapshot.value?.me || null);
 const isAdmin = computed(() => !!me.value?.roles?.includes("admin"));
@@ -65,6 +66,7 @@ async function refresh() {
     // снимок — применять его нельзя (иначе карточка вернётся в старую колонку).
     if (epoch !== mutationEpoch || mutationInFlight > 0) return;
     applyState(raw);
+    stateLoaded.value = true;
   } catch (e) {
     console.error("refresh state failed", e);
   }
@@ -4026,8 +4028,15 @@ function fmtDateTime(ms: number) {
 </script>
 
 <template>
+  <!-- ===== Загрузка состояния ===== -->
+  <div v-if="!stateLoaded" class="auth-page">
+    <section class="auth-simple">
+      <p class="auth-lead">Загрузка данных<WaitDots /></p>
+    </section>
+  </div>
+
   <!-- ===== Вход / доступ ===== -->
-  <div v-if="!appState.hasToken || !me" class="auth-page">
+  <div v-else-if="!appState.hasToken" class="auth-page">
     <button
       class="theme-toggle auth-toggle"
       :title="darkTheme ? 'Светлая тема' : 'Тёмная тема'"
@@ -4196,6 +4205,16 @@ function fmtDateTime(ms: number) {
           Обычно не требуется: адрес облачной базы уже настроен в приложении.
         </p>
       </details>
+    </section>
+  </div>
+
+  <!-- ===== Загрузка аккаунта (токен уже есть) ===== -->
+  <div v-else-if="!me" class="auth-page">
+    <section class="auth-simple">
+      <p class="auth-lead">Загружаю данные аккаунта<WaitDots /></p>
+      <button class="btn primary wide auth-submit" @click="refresh">
+        Повторить
+      </button>
     </section>
   </div>
 

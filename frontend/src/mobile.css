@@ -655,6 +655,25 @@ button {
   gap: 8px;
   margin-top: 10px;
 }
+/* Кнопки на карточке сотрудника всегда в одну строку */
+.staff-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-top: 10px;
+  width: 100%;
+}
+.staff-actions .m-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 4px;
+  font-size: 12px;
+  border-radius: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .m-done {
   color: var(--m-ok);
   font-weight: 700;
