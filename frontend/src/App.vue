@@ -3724,6 +3724,16 @@ const updateBusy = ref(false);
 const updateChecking = ref(false);
 const updateStatus = ref("");
 const updateError = ref("");
+const updatePhase = ref<"idle" | "downloading" | "done" | "error">("idle");
+const updateDownload = ref<AnyObj>({
+  downloaded: 0,
+  total: 0,
+  percent: 0,
+  status: "idle",
+  error: "",
+  ready: false,
+});
+let updatePollTimer: number | undefined;
 let desktopUpdate: any = null;
 function parseUpdateResult(raw: any): AnyObj {
   if (typeof raw !== "string") return raw || {};
@@ -3733,7 +3743,83 @@ function parseUpdateResult(raw: any): AnyObj {
     return {};
   }
 }
-
+function fmtUpdateBytes(n: unknown): string {
+  const bytes = Number(n) || 0;
+  if (bytes <= 0) return "0 МБ";
+  const mb = bytes / 1048576;
+  return mb >= 100 ? `${mb.toFixed(1)} МБ` : `${mb.toFixed(2)} МБ`;
+}
+function updateProgressPercent(): number {
+  return Math.max(0, Math.min(100, Number(updateDownload.value.percent) || 0));
+}
+function stopUpdatePolling() {
+  if (updatePollTimer) {
+    window.clearInterval(updatePollTimer);
+    updatePollTimer = undefined;
+  }
+}
+function applyUpdateProgress(p: AnyObj) {
+  if (!p || p.ok === false) {
+    updatePhase.value = "error";
+    updateError.value = String(p?.error || "Ошибка загрузки обновления");
+    updateStatus.value = updateError.value;
+    stopUpdatePolling();
+    return;
+  }
+  const status = String(p.status || "idle");
+  const downloaded = Number(p.downloaded) || 0;
+  const total = Number(p.total) || 0;
+  const percent = Number(p.percent) || 0;
+  updateDownload.value = {
+    downloaded,
+    total,
+    percent,
+    status,
+    error: String(p.error || ""),
+    ready: !!p.ready,
+  };
+  if (status === "downloading") {
+    updatePhase.value = "downloading";
+    updateError.value = "";
+    updateStatus.value =
+      total > 0
+        ? `Загрузка обновления… ${fmtUpdateBytes(downloaded)} из ${fmtUpdateBytes(total)} (${percent}%)`
+        : `Загрузка обновления… ${fmtUpdateBytes(downloaded)}`;
+  } else if (status === "done" || p.ready) {
+    updatePhase.value = "done";
+    updateError.value = "";
+    stopUpdatePolling();
+    updateStatus.value =
+      `Обновление ${p.version || updateInfo.value?.versionName || ""} скачано — нажмите «Установить»`
+        .replace(/\s+/g, " ")
+        .trim();
+  } else if (status === "error") {
+    updatePhase.value = "error";
+    updateError.value = String(p.error || "Загрузка прервана");
+    updateStatus.value =
+      downloaded > 0
+        ? `Скачано ${fmtUpdateBytes(downloaded)}${total > 0 ? ` из ${fmtUpdateBytes(total)}` : ""} (${percent}%). ${updateError.value}`
+        : updateError.value;
+    stopUpdatePolling();
+  } else {
+    updatePhase.value = "idle";
+  }
+}
+async function pollUpdateProgress() {
+  try {
+    const p = parseUpdateResult(await Svc.UpdateProgress());
+    applyUpdateProgress(p);
+    if (updatePhase.value !== "downloading") stopUpdatePolling();
+  } catch {
+    /* повторим на следующем тике */
+  }
+}
+function startUpdatePolling() {
+  stopUpdatePolling();
+  updatePollTimer = window.setInterval(() => {
+    void pollUpdateProgress();
+  }, 400);
+}
 async function checkAppUpdate(manual = false) {
   if (updateChecking.value || updateBusy.value) return;
   updateChecking.value = true;
@@ -3744,17 +3830,54 @@ async function checkAppUpdate(manual = false) {
   try {
     const res = parseUpdateResult(await Svc.CheckUpdate());
     if (res && res.available) {
+      const prevVersion = updateInfo.value?.versionName;
       updateInfo.value = res.info || res;
       updateStatus.value =
         `Доступна версия ${updateInfo.value?.versionName || ""}`.trim();
-      if (manual) showToast(updateStatus.value);
+      try {
+        const p = parseUpdateResult(await Svc.UpdateProgress());
+        if (
+          p &&
+          p.status &&
+          p.status !== "idle" &&
+          (!p.version || p.version === updateInfo.value?.versionName || p.ready)
+        ) {
+          applyUpdateProgress(p);
+          if (updatePhase.value === "downloading") startUpdatePolling();
+        }
+      } catch {
+        /* прогресс необязателен */
+      }
+      if (
+        prevVersion &&
+        prevVersion !== updateInfo.value?.versionName &&
+        updatePhase.value !== "downloading"
+      ) {
+        stopUpdatePolling();
+        updatePhase.value = "idle";
+        updateDownload.value = {
+          downloaded: 0,
+          total: 0,
+          percent: 0,
+          status: "idle",
+          error: "",
+          ready: false,
+        };
+      }
+      if (manual && updatePhase.value !== "downloading") {
+        showToast(updateStatus.value);
+      }
     } else if (res && res.status === "up_to_date") {
       updateInfo.value = null;
+      stopUpdatePolling();
+      updatePhase.value = "idle";
       const cur = res.currentVersionName ? ` ${res.currentVersionName}` : "";
       updateStatus.value = `Установлена последняя версия${cur}`;
       if (manual) showToast(updateStatus.value);
     } else {
       updateInfo.value = null;
+      stopUpdatePolling();
+      updatePhase.value = "idle";
       const msg = (res && res.error) || "Не удалось проверить обновления";
       updateError.value = msg;
       updateStatus.value = msg;
@@ -3771,25 +3894,60 @@ async function checkAppUpdate(manual = false) {
     updateChecking.value = false;
   }
 }
-async function installUpdate() {
+async function startUpdateDownload() {
   if (!updateInfo.value) {
     await checkAppUpdate(true);
     if (!updateInfo.value) return;
   }
-  updateBusy.value = true;
+  if (
+    updateChecking.value ||
+    updateBusy.value ||
+    updatePhase.value === "downloading"
+  )
+    return;
   updateError.value = "";
   updateStatus.value = "Загрузка обновления…";
+  updatePhase.value = "downloading";
+  updateDownload.value = {
+    downloaded: 0,
+    total: Number(updateInfo.value.sizeBytes) || 0,
+    percent: 0,
+    status: "downloading",
+    error: "",
+    ready: false,
+  };
   try {
-    const res = parseUpdateResult(
-      await Svc.DownloadInstallUpdate(updateInfo.value),
+    const p = parseUpdateResult(
+      await Svc.StartUpdateDownload(JSON.stringify(updateInfo.value)),
     );
+    applyUpdateProgress(p);
+    if (updatePhase.value === "downloading") startUpdatePolling();
+  } catch (e: any) {
+    updatePhase.value = "error";
+    updateError.value = String(
+      e?.message || e || "Не удалось начать загрузку обновления",
+    );
+    updateStatus.value = updateError.value;
+    showToast(updateError.value);
+  }
+}
+async function installUpdate() {
+  if (!updateInfo.value) return;
+  if (updatePhase.value !== "done") {
+    await startUpdateDownload();
+    return;
+  }
+  updateBusy.value = true;
+  updateError.value = "";
+  updateStatus.value = "Запуск установщика…";
+  try {
+    const res = parseUpdateResult(await Svc.InstallDownloadedUpdate());
     if (res && res.ok === false) {
-      updateError.value = res.error || "Не удалось скачать обновление";
+      updateError.value = res.error || "Не удалось запустить установщик";
       updateStatus.value = updateError.value;
       showToast(updateError.value);
     } else {
       updateStatus.value = "Установщик запущен";
-      updateInfo.value = null;
       showToast("Установщик обновления запущен");
     }
   } catch (e: any) {
@@ -3801,6 +3959,19 @@ async function installUpdate() {
   } finally {
     updateBusy.value = false;
   }
+}
+function onSidebarUpdateClick() {
+  if (updateChecking.value || updateBusy.value) return;
+  if (updatePhase.value === "downloading") return;
+  if (!updateInfo.value) {
+    void checkAppUpdate(true);
+    return;
+  }
+  if (updatePhase.value === "done") {
+    void installUpdate();
+    return;
+  }
+  void startUpdateDownload();
 }
 
 // ---------- lifecycle ----------
@@ -3829,6 +4000,7 @@ onMounted(async () => {
 });
 onUnmounted(() => {
   if (timer) clearInterval(timer);
+  stopUpdatePolling();
   window.removeEventListener("keydown", onGlobalKey);
   window.removeEventListener("dragover", onDragPointer, true);
   stopDragAutoScroll();
@@ -4263,22 +4435,43 @@ function fmtDateTime(ms: number) {
         </button>
         <button
           class="sync-pill update-pill"
-          :class="{ warn: !!updateInfo }"
-          :disabled="updateChecking || updateBusy"
+          :class="{ warn: !!updateInfo || updatePhase === 'error' }"
+          :disabled="
+            updateChecking || updateBusy || updatePhase === 'downloading'
+          "
           :title="
             updateInfo
-              ? `Установить обновление ${updateInfo.versionName || ''}`
+              ? updatePhase === 'done'
+                ? `Установить обновление ${updateInfo.versionName || ''}`
+                : `Скачать обновление ${updateInfo.versionName || ''}`
               : 'Проверить обновления'
           "
-          @click="updateInfo ? installUpdate() : checkAppUpdate(true)"
+          @click="onSidebarUpdateClick"
         >
-          <span class="dot" :class="{ ok: !!updateInfo }"></span>
+          <span
+            class="dot"
+            :class="{
+              ok: updatePhase === 'done',
+              warn: !!updateInfo && updatePhase !== 'done',
+            }"
+          ></span>
           <span class="sync-label">
             <template v-if="updateChecking">Проверка<WaitDots /></template>
-            <template v-else-if="updateBusy">Загрузка<WaitDots /></template>
-            <template v-else-if="updateInfo">
-              Установить {{ updateInfo.versionName || "обновление" }}
-            </template>
+            <template v-else-if="updateBusy">Установка<WaitDots /></template>
+            <template v-else-if="updatePhase === 'downloading'"
+              >Загрузка {{ updateProgressPercent() }}%</template
+            >
+            <template v-else-if="updatePhase === 'done' && updateInfo"
+              >Установить {{ updateInfo.versionName || "обновление" }}</template
+            >
+            <template v-else-if="updateInfo"
+              >{{
+                updatePhase === "error" && updateDownload.downloaded > 0
+                  ? "Продолжить загрузку"
+                  : "Скачать обновление"
+              }}
+              {{ updateInfo.versionName || "" }}</template
+            >
             <template v-else>Проверить обновления</template>
           </span>
           <svg
@@ -4330,15 +4523,69 @@ function fmtDateTime(ms: number) {
             — <span class="update-error">{{ updateError }}</span></template
           >
         </span>
+        <div
+          v-if="
+            updatePhase === 'downloading' ||
+            updatePhase === 'done' ||
+            updatePhase === 'error'
+          "
+          class="update-progress-wrap"
+        >
+          <div class="update-progress">
+            <div
+              class="update-progress-bar"
+              :style="{ width: updateProgressPercent() + '%' }"
+            ></div>
+          </div>
+          <span class="update-progress-text">
+            <template v-if="updatePhase === 'done'">
+              Скачано
+              {{
+                fmtUpdateBytes(
+                  updateDownload.total || updateDownload.downloaded,
+                )
+              }}
+            </template>
+            <template v-else>
+              Скачано {{ fmtUpdateBytes(updateDownload.downloaded) }}
+              <template v-if="updateDownload.total">
+                из {{ fmtUpdateBytes(updateDownload.total) }}
+              </template>
+              · {{ updateProgressPercent() }}%
+            </template>
+          </span>
+        </div>
         <button
+          v-if="updatePhase === 'done'"
           class="btn small primary"
           :disabled="updateBusy"
           @click="installUpdate"
         >
-          <template v-if="updateBusy">Загрузка<WaitDots /></template>
-          <template v-else>Обновить</template>
+          <template v-if="updateBusy">Запуск<WaitDots /></template>
+          <template v-else>Установить</template>
         </button>
-        <button class="btn small ghost" @click="updateInfo = null">
+        <button
+          v-else
+          class="btn small primary"
+          :disabled="
+            updatePhase === 'downloading' || updateBusy || updateChecking
+          "
+          @click="startUpdateDownload"
+        >
+          <template v-if="updatePhase === 'downloading'"
+            >Загрузка {{ updateProgressPercent() }}%</template
+          >
+          <template
+            v-else-if="updatePhase === 'error' && updateDownload.downloaded > 0"
+            >Продолжить загрузку</template
+          >
+          <template v-else>Скачать обновление</template>
+        </button>
+        <button
+          class="btn small ghost"
+          :disabled="updatePhase === 'downloading'"
+          @click="updateInfo = null"
+        >
           Позже
         </button>
       </div>
@@ -5696,17 +5943,73 @@ function fmtDateTime(ms: number) {
                 <template v-else>Проверить обновления</template>
               </button>
               <button
+                v-if="updatePhase !== 'done'"
                 class="btn primary"
-                :disabled="!updateInfo || updateBusy || updateChecking"
+                :disabled="
+                  !updateInfo ||
+                  updateBusy ||
+                  updateChecking ||
+                  updatePhase === 'downloading'
+                "
+                @click="startUpdateDownload"
+              >
+                <template v-if="updatePhase === 'downloading'"
+                  >Загрузка {{ updateProgressPercent() }}%</template
+                >
+                <template
+                  v-else-if="
+                    updatePhase === 'error' && updateDownload.downloaded > 0
+                  "
+                  >Продолжить загрузку</template
+                >
+                <template v-else>Скачать обновление</template>
+              </button>
+              <button
+                v-else
+                class="btn primary"
+                :disabled="updateBusy"
                 @click="installUpdate"
               >
-                <template v-if="updateBusy">Загрузка<WaitDots /></template>
-                <template v-else-if="updateInfo"
+                <template v-if="updateBusy">Запуск<WaitDots /></template>
+                <template v-else
                   >Установить
-                  {{ updateInfo.versionName || "обновление" }}</template
+                  {{ updateInfo?.versionName || "обновление" }}</template
                 >
-                <template v-else>Установить обновление</template>
               </button>
+            </div>
+            <div
+              v-if="
+                updateInfo &&
+                (updatePhase === 'downloading' ||
+                  updatePhase === 'done' ||
+                  updatePhase === 'error')
+              "
+              class="update-progress-wrap"
+              style="margin-top: 10px"
+            >
+              <div class="update-progress">
+                <div
+                  class="update-progress-bar"
+                  :style="{ width: updateProgressPercent() + '%' }"
+                ></div>
+              </div>
+              <span class="update-progress-text">
+                <template v-if="updatePhase === 'done'">
+                  Скачано
+                  {{
+                    fmtUpdateBytes(
+                      updateDownload.total || updateDownload.downloaded,
+                    )
+                  }}
+                </template>
+                <template v-else>
+                  Скачано {{ fmtUpdateBytes(updateDownload.downloaded) }}
+                  <template v-if="updateDownload.total">
+                    из {{ fmtUpdateBytes(updateDownload.total) }}
+                  </template>
+                  · {{ updateProgressPercent() }}%
+                </template>
+              </span>
             </div>
             <p
               v-if="updateStatus || updateError"

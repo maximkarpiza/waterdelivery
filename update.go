@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -289,6 +290,378 @@ func quitApplication() {
 	if app := application.Get(); app != nil {
 		app.Quit()
 	}
+}
+
+type updateDownloadState struct {
+	Status     string `json:"status"` // idle | downloading | done | error
+	Version    string `json:"version"`
+	Path       string `json:"path"`
+	Downloaded int64  `json:"downloaded"`
+	Total      int64  `json:"total"`
+	Percent    int    `json:"percent"`
+	Error      string `json:"error,omitempty"`
+	Ready      bool   `json:"ready"`
+}
+
+type updateDownloadInfo struct {
+	VersionName string `json:"versionName"`
+	AssetName   string `json:"assetName"`
+	AssetURL    string `json:"assetUrl"`
+	SizeBytes   int64  `json:"sizeBytes"`
+}
+
+var (
+	updMu    sync.Mutex
+	updState = updateDownloadState{Status: "idle"}
+)
+
+func updateProgressLocked() string {
+	return string(mustJSONBytes(map[string]any{
+		"ok":         true,
+		"status":     updState.Status,
+		"version":    updState.Version,
+		"path":       updState.Path,
+		"downloaded": updState.Downloaded,
+		"total":      updState.Total,
+		"percent":    updState.Percent,
+		"error":      updState.Error,
+		"ready":      updState.Ready,
+	}))
+}
+
+func mustJSONBytes(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return []byte(`{"ok":false,"error":"json error"}`)
+	}
+	return b
+}
+
+func setUpdProgress(status string, downloaded, total int64, errMsg string) {
+	updMu.Lock()
+	updState.Status = status
+	updState.Downloaded = downloaded
+	if total > 0 {
+		updState.Total = total
+	}
+	if updState.Total > 0 {
+		p := int(downloaded * 100 / updState.Total)
+		if p < 0 {
+			p = 0
+		}
+		if p > 100 {
+			p = 100
+		}
+		updState.Percent = p
+	} else {
+		updState.Percent = 0
+	}
+	updState.Error = errMsg
+	updMu.Unlock()
+}
+
+func fileStartsWithMZ(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	magic := make([]byte, 2)
+	n, _ := io.ReadFull(f, magic)
+	return n == 2 && magic[0] == 'M' && magic[1] == 'Z'
+}
+
+func safeUpdateVersion(version string) string {
+	v := regexp.MustCompile(`[^0-9A-Za-z._-]`).ReplaceAllString(version, "")
+	if v == "" {
+		v = "latest"
+	}
+	return v
+}
+
+// StartUpdateDownload запускает (или продолжает после обрыва) загрузку
+// установщика в %TEMP%. Прогресс читается через UpdateProgress.
+func (s *Service) StartUpdateDownload(infoJSON string) string {
+	var info updateDownloadInfo
+	if err := json.Unmarshal([]byte(infoJSON), &info); err != nil || info.AssetURL == "" {
+		return mustJSON(map[string]any{"ok": false, "error": "Некорректные данные обновления"})
+	}
+	if err := safeAssetURL(info.AssetURL); err != nil {
+		return mustJSON(map[string]any{"ok": false, "error": err.Error()})
+	}
+	ver := safeUpdateVersion(info.VersionName)
+	finalPath := filepath.Join(os.TempDir(), "WaterDelivery-Setup-"+ver+".exe")
+	partPath := finalPath + ".part"
+
+	updMu.Lock()
+	if updState.Status == "downloading" {
+		out := updateProgressLocked()
+		updMu.Unlock()
+		return out
+	}
+	// Уже скачанный ранее установщик этой версии — сразу готов.
+	if st, err := os.Stat(finalPath); err == nil && st.Size() >= 1024 &&
+		(info.SizeBytes <= 0 || st.Size() == info.SizeBytes) && fileStartsWithMZ(finalPath) {
+		updState = updateDownloadState{
+			Status: "done", Version: info.VersionName, Path: finalPath,
+			Downloaded: st.Size(), Total: st.Size(), Percent: 100, Ready: true,
+		}
+		out := updateProgressLocked()
+		updMu.Unlock()
+		return out
+	}
+	existing := int64(0)
+	if st, err := os.Stat(partPath); err == nil {
+		existing = st.Size()
+		if info.SizeBytes > 0 && existing > info.SizeBytes {
+			_ = os.Remove(partPath)
+			existing = 0
+		}
+	}
+	total := info.SizeBytes
+	if total <= 0 {
+		total = 0
+	}
+	updState = updateDownloadState{
+		Status: "downloading", Version: info.VersionName, Path: finalPath,
+		Downloaded: existing, Total: total, Percent: 0, Ready: false,
+	}
+	if total > 0 {
+		updState.Percent = int(existing * 100 / total)
+		if updState.Percent > 99 && existing < total {
+			updState.Percent = 99
+		}
+	}
+	out := updateProgressLocked()
+	updMu.Unlock()
+	go downloadUpdateFile(info, partPath, finalPath)
+	return out
+}
+
+func downloadUpdateFile(info updateDownloadInfo, partPath, finalPath string) {
+	failures := 0
+	for {
+		var existing int64
+		if st, err := os.Stat(partPath); err == nil {
+			existing = st.Size()
+		}
+		if info.SizeBytes > 0 && existing >= info.SizeBytes {
+			finishUpdateDownload(info, partPath, finalPath)
+			return
+		}
+		req, err := http.NewRequest(http.MethodGet, info.AssetURL, nil)
+		if err != nil {
+			setUpdFailure(existing, info.SizeBytes, "Некорректный адрес загрузки: "+err.Error())
+			return
+		}
+		if existing > 0 {
+			req.Header.Set("Range", "bytes="+strconv.FormatInt(existing, 10)+"-")
+		}
+		req.Header.Set("User-Agent", "WaterDelivery update")
+		client := &http.Client{
+			Transport: &http.Transport{
+				Proxy:                 http.ProxyFromEnvironment,
+				ResponseHeaderTimeout: 25 * time.Second,
+				IdleConnTimeout:       30 * time.Second,
+			},
+			Timeout: 0,
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			if retryUpdateDownload(existing, nil, &failures) {
+				continue
+			}
+			setUpdFailure(existing, info.SizeBytes, "Загрузка прервана: "+err.Error())
+			return
+		}
+
+		restart := false
+		switch resp.StatusCode {
+		case http.StatusPartialContent:
+			// Продолжаем с места обрыва.
+		case http.StatusOK:
+			if existing > 0 {
+				// Сервер не поддержал Range — качаем заново.
+				restart = true
+				existing = 0
+			}
+		case http.StatusRequestedRangeNotSatisfiable:
+			resp.Body.Close()
+			if info.SizeBytes > 0 && existing >= info.SizeBytes {
+				finishUpdateDownload(info, partPath, finalPath)
+				return
+			}
+			_ = os.Remove(partPath)
+			existing = 0
+			resp, err = client.Get(info.AssetURL)
+			if err != nil {
+				if retryUpdateDownload(0, nil, &failures) {
+					continue
+				}
+				setUpdFailure(0, info.SizeBytes, "Загрузка прервана: "+err.Error())
+				return
+			}
+			if resp.StatusCode != http.StatusOK {
+				resp.Body.Close()
+				setUpdFailure(0, info.SizeBytes, fmt.Sprintf("Сервер вернул HTTP %d", resp.StatusCode))
+				return
+			}
+		default:
+			resp.Body.Close()
+			setUpdFailure(existing, info.SizeBytes, fmt.Sprintf("Сервер вернул HTTP %d", resp.StatusCode))
+			return
+		}
+
+		total := info.SizeBytes
+		if total <= 0 && resp.ContentLength > 0 {
+			if resp.StatusCode == http.StatusPartialContent {
+				total = existing + resp.ContentLength
+			} else {
+				total = resp.ContentLength
+			}
+		}
+		f, err := os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			resp.Body.Close()
+			setUpdFailure(existing, total, "Файл: "+err.Error())
+			return
+		}
+		if restart || existing == 0 {
+			_ = f.Truncate(0)
+			existing = 0
+		}
+		if _, err := f.Seek(existing, io.SeekStart); err != nil {
+			f.Close()
+			resp.Body.Close()
+			setUpdFailure(existing, total, "Файл: "+err.Error())
+			return
+		}
+		downloaded := existing
+		setUpdProgress("downloading", downloaded, total, "")
+
+		buf := make([]byte, 64*1024)
+		var readErr error
+		for {
+			n, rerr := resp.Body.Read(buf)
+			if n > 0 {
+				if _, werr := f.Write(buf[:n]); werr != nil {
+					readErr = werr
+					break
+				}
+				downloaded += int64(n)
+				setUpdProgress("downloading", downloaded, total, "")
+			}
+			if rerr != nil {
+				if rerr != io.EOF {
+					readErr = rerr
+				}
+				break
+			}
+		}
+		resp.Body.Close()
+		_ = f.Close()
+
+		if total > 0 && downloaded >= total {
+			finishUpdateDownload(info, partPath, finalPath)
+			return
+		}
+		if readErr == nil && (total <= 0 || downloaded == total) {
+			finishUpdateDownload(info, partPath, finalPath)
+			return
+		}
+		// Обрыв: если байты прибавились — продолжаем сразу, иначе с паузой.
+		if retryUpdateDownload(downloaded, &existing, &failures) {
+			continue
+		}
+		setUpdFailure(downloaded, total, "Загрузка прервана. Нажмите «Продолжить загрузку».")
+		return
+	}
+}
+
+func retryUpdateDownload(downloaded int64, prevExisting *int64, failures *int) bool {
+	if prevExisting != nil && downloaded > *prevExisting {
+		*failures = 0
+	} else {
+		*failures++
+	}
+	if *failures >= 5 {
+		return false
+	}
+	time.Sleep(time.Duration(*failures+1) * time.Second)
+	return true
+}
+
+func setUpdFailure(downloaded, total int64, msg string) {
+	if total <= 0 {
+		updMu.Lock()
+		total = updState.Total
+		updMu.Unlock()
+	}
+	setUpdProgress("error", downloaded, total, msg)
+}
+
+func finishUpdateDownload(info updateDownloadInfo, partPath, finalPath string) {
+	st, err := os.Stat(partPath)
+	if err != nil || st.Size() < 1024 {
+		setUpdFailure(0, info.SizeBytes, "Файл обновления пустой или не найден")
+		return
+	}
+	if info.SizeBytes > 0 && st.Size() != info.SizeBytes {
+		setUpdFailure(st.Size(), info.SizeBytes, "Размер файла не совпадает с релизом")
+		return
+	}
+	if !fileStartsWithMZ(partPath) {
+		_ = os.Remove(partPath)
+		setUpdFailure(0, info.SizeBytes, "Скачан не установщик Windows")
+		return
+	}
+	_ = os.Remove(finalPath)
+	if err := os.Rename(partPath, finalPath); err != nil {
+		setUpdFailure(st.Size(), st.Size(), "Не удалось сохранить установщик: "+err.Error())
+		return
+	}
+	updMu.Lock()
+	updState = updateDownloadState{
+		Status: "done", Version: info.VersionName, Path: finalPath,
+		Downloaded: st.Size(), Total: st.Size(), Percent: 100, Ready: true,
+	}
+	updMu.Unlock()
+}
+
+// UpdateProgress возвращает текущее состояние загрузки обновления.
+func (s *Service) UpdateProgress() string {
+	updMu.Lock()
+	defer updMu.Unlock()
+	return updateProgressLocked()
+}
+
+// InstallDownloadedUpdate запускает уже скачанный установщик (кнопка «Установить»).
+func (s *Service) InstallDownloadedUpdate() string {
+	updMu.Lock()
+	ready := updState.Ready && updState.Status == "done"
+	path := updState.Path
+	ver := updState.Version
+	updMu.Unlock()
+	if !ready || path == "" {
+		return mustJSON(map[string]any{"ok": false, "error": "Обновление ещё не скачано"})
+	}
+	if _, err := os.Stat(path); err != nil || !fileStartsWithMZ(path) {
+		updMu.Lock()
+		updState.Status = "error"
+		updState.Ready = false
+		updState.Error = "Скачанный установщик не найден, скачайте заново"
+		updMu.Unlock()
+		return mustJSON(map[string]any{"ok": false, "error": "Скачанный установщик не найден, скачайте заново"})
+	}
+	if err := launchInstaller(path); err != nil {
+		updMu.Lock()
+		updState.Status = "error"
+		updState.Ready = false
+		updState.Error = "Запуск установщика: " + err.Error()
+		updMu.Unlock()
+		return mustJSON(map[string]any{"ok": false, "error": "Запуск установщика: " + err.Error()})
+	}
+	return mustJSON(map[string]any{"ok": true, "status": "install_started", "version": ver, "path": path})
 }
 
 func mustJSON(v any) string {

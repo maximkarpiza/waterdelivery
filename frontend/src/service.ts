@@ -83,6 +83,12 @@ export const DownloadInstallUpdate = (info: any) => {
     });
   return Wails.DownloadInstallUpdate(JSON.stringify(info));
 };
+export const StartUpdateDownload = (info: any) =>
+  Wails.StartUpdateDownload(
+    typeof info === "string" ? info : JSON.stringify(info),
+  );
+export const UpdateProgress = () => Wails.UpdateProgress();
+export const InstallDownloadedUpdate = () => Wails.InstallDownloadedUpdate();
 export const RequestNativePermissions = () =>
   nativeCall("requestNativePermissions");
 export const ListCalls = (limit = 40) => nativeCall("listCalls", { limit });
