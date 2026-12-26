@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net"
 	"net/url"
 	"os"
@@ -427,6 +428,24 @@ func (s *Service) GetState() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.stateJSONLocked()
+}
+
+// GetStateStamp возвращает лёгкую метку состояния (без снимка), чтобы
+// фронтенд не запрашивал и не парсил весь снимок каждые 4 секунды.
+func (s *Service) GetStateStamp() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := fnv.New64a()
+	_, _ = h.Write(s.snapshot)
+	b, _ := json.Marshal(map[string]any{
+		"hasToken":     s.cfg.Token != "",
+		"pendingCount": s.pendingCountLocked(),
+		"lastSyncAt":   s.lastSync,
+		"lastError":    s.lastErr,
+		"snapLen":      len(s.snapshot),
+		"snapHash":     h.Sum64(),
+	})
+	return string(b)
 }
 
 func (s *Service) SetServer(serverURL string) string {

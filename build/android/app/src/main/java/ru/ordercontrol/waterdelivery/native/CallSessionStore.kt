@@ -34,21 +34,25 @@ class CallSessionStore(context: Context) {
         prefs.edit().putString(key(subscriptionId), encode(session)).commit()
     }
 
-    fun markAnswered(subscriptionId: Int): Boolean {
+    fun markAnswered(subscriptionId: Int): Boolean = markAnsweredSession(subscriptionId) != null
+
+    /** Помечает входящий звонок отвеченным и возвращает сессию (номер/время). */
+    fun markAnsweredSession(subscriptionId: Int): CallSession? {
         val sessions = active()
-        if (sessions.isEmpty()) return false
+        if (sessions.isEmpty()) return null
         val matched = if (subscriptionId >= 0) {
             sessions.firstOrNull { it.subscriptionId == subscriptionId }
         } else {
             null
         }
-        val target = matched ?: sessions.maxByOrNull { it.startedAt } ?: return false
+        val target = matched ?: sessions.maxByOrNull { it.startedAt } ?: return null
+        val answered = if (target.answered) target else target.copy(answered = true)
         if (!target.answered) {
             prefs.edit()
-                .putString(key(target.subscriptionId), encode(target.copy(answered = true)))
+                .putString(key(target.subscriptionId), encode(answered))
                 .commit()
         }
-        return true
+        return answered
     }
 
     fun markOutgoing() {

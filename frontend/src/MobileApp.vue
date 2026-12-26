@@ -15,6 +15,29 @@ const state = reactive<AnyObj>({
   lastError: "",
 });
 const stateLoaded = ref(false);
+const STATE_CACHE_KEY = "wd-state-cache-v1";
+let stateCacheTimer: number | undefined;
+let stateStamp = "";
+function writeStateCacheNow() {
+  try {
+    localStorage.setItem(STATE_CACHE_KEY, JSON.stringify({ ...state }));
+  } catch {
+    /* кэш необязателен (например, превышена квота) */
+  }
+}
+function scheduleStateCacheWrite() {
+  if (stateCacheTimer) window.clearTimeout(stateCacheTimer);
+  stateCacheTimer = window.setTimeout(writeStateCacheNow, 250);
+}
+try {
+  const cached = JSON.parse(localStorage.getItem(STATE_CACHE_KEY) || "null");
+  if (cached && typeof cached === "object" && "hasToken" in cached) {
+    Object.assign(state, cached);
+    stateLoaded.value = true;
+  }
+} catch {
+  /* некорректный кэш — начнём с экрана загрузки */
+}
 
 const authMode = ref<"staff" | "admin">("staff");
 const reqName = ref("");
@@ -75,9 +98,20 @@ function applyState(raw: string) {
     const s = JSON.parse(raw);
     if (!s || typeof s !== "object") return;
     const prevSnapshot = state.snapshot || null;
+    const prevServer = state.serverUrl;
+    const prevSync = state.lastSyncAt;
+    const prevPending = state.pendingCount;
     Object.assign(state, s);
     if (s.snapshot && s.snapshot !== prevSnapshot) {
       onSnapshotApplied(prevSnapshot, s.snapshot);
+    }
+    if (
+      s.snapshot !== prevSnapshot ||
+      state.serverUrl !== prevServer ||
+      state.lastSyncAt !== prevSync ||
+      state.pendingCount !== prevPending
+    ) {
+      scheduleStateCacheWrite();
     }
   } catch (e) {
     console.error("state", e);
@@ -86,10 +120,14 @@ function applyState(raw: string) {
 async function refresh() {
   const epoch = Svc.mutationCounter();
   try {
+    const stamp = await Svc.GetStateStamp();
+    if (epoch !== Svc.mutationCounter()) return;
+    if (stateLoaded.value && stamp === stateStamp) return;
     const raw = await Svc.GetState();
     if (epoch !== Svc.mutationCounter()) return;
     applyState(raw);
     stateLoaded.value = true;
+    stateStamp = stamp;
   } catch (e) {
     console.error("refresh", e);
   }
@@ -116,6 +154,9 @@ const isDispatcher = computed(
   () => isAdmin.value || roles.value.includes("dispatcher"),
 );
 const isCourier = computed(() => roles.value.includes("courier"));
+const canSeePhone = computed(
+  () => isDispatcher.value || me.value?.permissions?.show_phone !== false,
+);
 const nonDeleted = (arr: AnyObj[] | undefined) =>
   (arr || []).filter((x) => !x.deleted);
 const users = computed<AnyObj[]>(() => nonDeleted(snap.value?.users));
@@ -465,11 +506,43 @@ const DISPATCHER_FILTERS: { id: DispatcherFilter; label: string }[] = [
 const dispatcherFilter = ref<DispatcherFilter>("all");
 const dispatcherCourier = ref("");
 const collapsedBranches = ref<Record<string, boolean>>({});
+function collapsedStorageKey(userId: string): string {
+  return `wd-collapsed-branches:${userId || "default"}`;
+}
+function loadCollapsedBranches(userId: string) {
+  try {
+    const parsed = JSON.parse(
+      localStorage.getItem(collapsedStorageKey(userId)) || "{}",
+    );
+    collapsedBranches.value =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+  } catch {
+    collapsedBranches.value = {};
+  }
+}
+function saveCollapsedBranches() {
+  try {
+    localStorage.setItem(
+      collapsedStorageKey(String(me.value?.id || "")),
+      JSON.stringify(collapsedBranches.value),
+    );
+  } catch {
+    /* ignore */
+  }
+}
+watch(
+  () => String(me.value?.id || ""),
+  (id) => loadCollapsedBranches(id),
+  { immediate: true },
+);
 function toggleBranch(id: string) {
   collapsedBranches.value = {
     ...collapsedBranches.value,
     [id]: !collapsedBranches.value[id],
   };
+  saveCollapsedBranches();
 }
 const dayOrders = computed<AnyObj[]>(() => {
   return allOrders.value
@@ -1914,6 +1987,7 @@ async function installUpdate() {
 let timer: number | undefined;
 onMounted(async () => {
   darkMedia?.addEventListener?.("change", onSystemThemeChange);
+  window.addEventListener("pagehide", writeStateCacheNow);
   applyTheme();
   try {
     await Svc.RequestNativePermissions();
@@ -1936,6 +2010,8 @@ onMounted(async () => {
 onUnmounted(() => {
   if (timer) window.clearInterval(timer);
   if (toastTimer) window.clearTimeout(toastTimer);
+  if (stateCacheTimer) window.clearTimeout(stateCacheTimer);
+  window.removeEventListener("pagehide", writeStateCacheNow);
   darkMedia?.removeEventListener?.("change", onSystemThemeChange);
 });
 </script>
@@ -2961,7 +3037,7 @@ onUnmounted(() => {
               fmtDateRu(activeOrder.deliveryDate)
             }}</span>
           </div>
-          <div v-if="activeOrder.phone" class="m-meta">
+          <div v-if="canSeePhone && activeOrder.phone" class="m-meta">
             <span>☎ {{ activeOrder.phone }}</span>
             <button
               class="m-btn small soft"
@@ -2970,7 +3046,7 @@ onUnmounted(() => {
               Позвонить
             </button>
           </div>
-          <div v-if="lastCallForActiveOrder" class="m-last-call">
+          <div v-if="canSeePhone && lastCallForActiveOrder" class="m-last-call">
             <span>
               Последний звонок:
               <b>{{ lastCallForActiveOrder.phone || "скрытый номер" }}</b>

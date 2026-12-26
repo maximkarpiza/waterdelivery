@@ -23,6 +23,7 @@ let mutationSerial = 0;
 export const mutationCounter = () => mutationSerial;
 
 export const GetState = () => Wails.GetState();
+export const GetStateStamp = () => Wails.GetStateStamp();
 export const SetServer = (serverUrl: string) => Wails.SetServer(serverUrl);
 export const RequestAccess = (name: string, device: string, platform: string) =>
   Wails.RequestAccess(name, device, platform);

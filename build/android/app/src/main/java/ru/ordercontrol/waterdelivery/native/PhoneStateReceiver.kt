@@ -31,8 +31,28 @@ class PhoneStateReceiver : BroadcastReceiver() {
                     )
 
                     TelephonyManager.EXTRA_STATE_OFFHOOK -> {
-                        val incoming = store.markAnswered(subscriptionId)
-                        if (!incoming) store.markOutgoing()
+                        val answered = store.markAnsweredSession(subscriptionId)
+                        if (answered == null) {
+                            store.markOutgoing()
+                        } else {
+                            // Ответили на входящий: сразу сохраняем звонок и ставим
+                            // задачу создать черновик заказа, не дожидаясь отбоя.
+                            try {
+                                CallStore.registerIncoming(
+                                    context = appContext,
+                                    numberRaw = answered.number,
+                                    answered = true,
+                                    incomingAt = answered.startedAt,
+                                    callLogId = null,
+                                    durationSec = null,
+                                )
+                            } catch (_: Exception) {
+                            }
+                            try {
+                                SyncScheduler.scheduleCallOrder(appContext)
+                            } catch (_: Exception) {
+                            }
+                        }
                     }
 
                     TelephonyManager.EXTRA_STATE_IDLE -> {

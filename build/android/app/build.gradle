@@ -14,8 +14,8 @@ android {
         applicationId = "ru.ordercontrol.waterdelivery"
         minSdk = 26
         targetSdk = 36
-        versionCode = 68
-        versionName = "0.2.67"
+        versionCode = 70
+        versionName = "0.2.69"
 
         // Configure supported ABIs
         ndk {

@@ -24,6 +24,29 @@ const appState = ref<AnyObj>({
   lastError: "",
 });
 const stateLoaded = ref(false);
+const STATE_CACHE_KEY = "wd-state-cache-v1";
+let stateCacheTimer: number | undefined;
+let stateStamp = "";
+function writeStateCacheNow() {
+  try {
+    localStorage.setItem(STATE_CACHE_KEY, JSON.stringify(appState.value));
+  } catch {
+    /* кэш необязателен (квота localStorage) */
+  }
+}
+function scheduleStateCacheWrite() {
+  if (stateCacheTimer) window.clearTimeout(stateCacheTimer);
+  stateCacheTimer = window.setTimeout(writeStateCacheNow, 250);
+}
+try {
+  const cached = JSON.parse(localStorage.getItem(STATE_CACHE_KEY) || "null");
+  if (cached && typeof cached === "object" && "hasToken" in cached) {
+    appState.value = cached;
+    stateLoaded.value = true;
+  }
+} catch {
+  /* некорректный кэш — начнём с экрана загрузки */
+}
 const snapshot = computed<AnyObj | null>(() => appState.value.snapshot || null);
 const me = computed<AnyObj | null>(() => snapshot.value?.me || null);
 const isAdmin = computed(() => !!me.value?.roles?.includes("admin"));
@@ -44,12 +67,22 @@ function applyState(jsonStr: string) {
         appState.value.snapshot &&
         s.snapshot &&
         (Number(s.pendingCount) > 0 || mutationInFlight > 0);
-      const prevSnapshot = appState.value.snapshot || null;
+      const prev = appState.value;
+      const prevSnapshot = prev.snapshot || null;
       appState.value = keepLocal
         ? { ...s, snapshot: appState.value.snapshot }
         : s;
       if (!keepLocal && s.snapshot && s.snapshot !== prevSnapshot) {
         onSnapshotApplied(prevSnapshot, s.snapshot);
+      }
+      if (
+        appState.value.snapshot !== prevSnapshot ||
+        appState.value.hasToken !== prev.hasToken ||
+        appState.value.serverUrl !== prev.serverUrl ||
+        appState.value.lastSyncAt !== prev.lastSyncAt ||
+        appState.value.pendingCount !== prev.pendingCount
+      ) {
+        scheduleStateCacheWrite();
       }
     }
     if (appState.value.hasToken) void ensureHistory();
@@ -61,12 +94,16 @@ function applyState(jsonStr: string) {
 async function refresh() {
   const epoch = mutationEpoch;
   try {
+    const stamp = await Svc.GetStateStamp();
+    if (epoch !== mutationEpoch || mutationInFlight > 0) return;
+    if (stateLoaded.value && stamp === stateStamp) return;
     const raw = await Svc.GetState();
     // Если за время запроса прошла мутация, ответ может содержать старый
     // снимок — применять его нельзя (иначе карточка вернётся в старую колонку).
     if (epoch !== mutationEpoch || mutationInFlight > 0) return;
     applyState(raw);
     stateLoaded.value = true;
+    stateStamp = stamp;
   } catch (e) {
     console.error("refresh state failed", e);
   }
@@ -3981,6 +4018,7 @@ let timer: number | undefined;
 onMounted(async () => {
   window.addEventListener("keydown", onGlobalKey);
   window.addEventListener("dragover", onDragPointer, true);
+  window.addEventListener("pagehide", writeStateCacheNow);
   await refresh();
   await ensureHistory();
   serverUrl.value = appState.value.serverUrl || serverUrl.value;
@@ -4003,6 +4041,7 @@ onMounted(async () => {
 onUnmounted(() => {
   if (timer) clearInterval(timer);
   stopUpdatePolling();
+  window.removeEventListener("pagehide", writeStateCacheNow);
   window.removeEventListener("keydown", onGlobalKey);
   window.removeEventListener("dragover", onDragPointer, true);
   stopDragAutoScroll();
