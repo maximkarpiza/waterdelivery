@@ -1983,7 +1983,6 @@ const settingsForm = reactive<AnyObj>({
   t1: 300,
   t2: 275,
   t3: 250,
-  bridgeSendPhone: false,
 });
 function numOr(v: any, def: number): number {
   const n = Number(v);
@@ -2001,11 +2000,6 @@ function fillSettingsForm() {
   settingsForm.t1 = tariffPerBottle(1) ?? 300;
   settingsForm.t2 = tariffPerBottle(2) ?? 275;
   settingsForm.t3 = tariffPerBottle(3) ?? 250;
-  settingsForm.bridgeSendPhone = ["1", "true", "yes", "on", "да"].includes(
-    String(s.bridge_send_phone || "")
-      .trim()
-      .toLowerCase(),
-  );
 }
 async function saveSettings() {
   if (settingsSaving.value) return;
@@ -2022,7 +2016,6 @@ async function saveSettings() {
       ["group_radius", String(Number(settingsForm.groupRadius) || 100)],
       ["geoapify_key", String(settingsForm.geoapifyKey || "").trim()],
       ["tariffs", tariffsVal],
-      ["bridge_send_phone", settingsForm.bridgeSendPhone ? "1" : "0"],
     ];
     if (isAdmin.value) {
       const curSettings = snapshot.value?.settings || {};
@@ -2246,6 +2239,7 @@ function emptyOrder() {
     pricePerBottle: null,
     isOrg: false,
     note: "",
+    sendPhone: false,
     deposit: 0,
     depositBottles: 0,
     courierId: "",
@@ -2272,6 +2266,7 @@ function openOrder(o: AnyObj) {
   newDistrictName.value = "";
   Object.keys(orderForm).forEach((k) => delete orderForm[k]);
   Object.assign(orderForm, JSON.parse(JSON.stringify(o)));
+  orderForm.sendPhone = !!orderForm.sendPhone;
   orderForm.pumpId = orderForm.pumpId || "";
   orderForm.pumpQty = Math.max(0, Math.round(Number(orderForm.pumpQty) || 0));
   orderForm.depositBottles = Math.max(
@@ -6109,19 +6104,6 @@ function fmtDateTime(ms: number) {
           </section>
 
           <section class="set-card">
-            <h3>Google Таблица</h3>
-            <label class="chk">
-              <input v-model="settingsForm.bridgeSendPhone" type="checkbox" />
-              Отправлять телефон клиента в таблицу
-            </label>
-            <p class="hint">
-              По умолчанию телефон не отправляется — в таблицу идут адрес,
-              бутыли, район, оплата и примечание. Включите, чтобы добавлять
-              телефон в комментарий строки.
-            </p>
-          </section>
-
-          <section class="set-card">
             <h3>Отправка курьерам</h3>
             <p class="hint">
               Лимит показа заказов у каждого курьера свой; по умолчанию он не
@@ -6951,6 +6933,10 @@ function fmtDateTime(ms: number) {
             <div class="field">
               <label>Телефон</label>
               <input v-model="orderForm.phone" class="inp" />
+              <label class="chk" style="margin-top: 6px">
+                <input v-model="orderForm.sendPhone" type="checkbox" /> Нужен
+                номер
+              </label>
               <div v-if="lastCallForOrderForm" class="last-call">
                 <span>
                   Последний звонок:

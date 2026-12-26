@@ -136,7 +136,7 @@ func TestDraftOrderSheetPhoneToggle(t *testing.T) {
 	defer srv.Close()
 
 	snap, _ := json.Marshal(map[string]any{
-		"settings": map[string]string{"bridge_url": srv.URL, "bridge_send_phone": "1"},
+		"settings": map[string]string{"bridge_url": srv.URL},
 		"orders": []map[string]any{{
 			"id":           "o-draft-2",
 			"addressText":  "Козыря 23-33",
@@ -148,6 +148,7 @@ func TestDraftOrderSheetPhoneToggle(t *testing.T) {
 			"note":         "",
 			"status":       "new",
 			"createdBy":    "u-disp",
+			"sendPhone":    true,
 		}},
 	})
 	bridgeOrders(snap, []string{"o-draft-2"})

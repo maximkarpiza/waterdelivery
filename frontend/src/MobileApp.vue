@@ -180,37 +180,6 @@ const couriers = computed<AnyObj[]>(() =>
 );
 const allOrders = computed<AnyObj[]>(() => nonDeleted(snap.value?.orders));
 const settings = computed<AnyObj>(() => snap.value?.settings || {});
-const bridgeSendPhone = computed(() =>
-  ["1", "true", "yes", "on", "да"].includes(
-    String(settings.value.bridge_send_phone || "")
-      .trim()
-      .toLowerCase(),
-  ),
-);
-async function toggleBridgeSendPhone(e: Event) {
-  const el = e.target as HTMLInputElement;
-  const checked = !!el.checked;
-  try {
-    applyState(
-      await Svc.Mutate(
-        "setting",
-        JSON.stringify({
-          key: "bridge_send_phone",
-          value: checked ? "1" : "0",
-          updatedAt: Date.now(),
-        }),
-      ),
-    );
-    showToast(
-      checked
-        ? "Телефон будет отправляться в таблицу"
-        : "Телефон не отправляется в таблицу",
-    );
-  } catch {
-    el.checked = !checked;
-    showToast("Не удалось сохранить настройку");
-  }
-}
 
 function todayStr() {
   const d = new Date();
@@ -952,6 +921,7 @@ const orderForm = reactive<AnyObj>({
   status: "new",
   note: "",
   isOrg: false,
+  sendPhone: false,
 });
 const editingOrder = ref<AnyObj | null>(null);
 const editingDraftId = ref("");
@@ -1100,15 +1070,34 @@ const dispatcherCourierOptions = computed(() => [
   })),
 ]);
 const districtSelectOptions = computed(() => {
-  const list = districts.value
-    .map((d: AnyObj) => String(d.name || "").trim())
-    .filter(Boolean)
-    .map((name: string) => ({ value: name, label: name }));
-  const cur = String(orderForm.district || "");
-  if (cur && !list.some((o) => o.value === cur)) {
-    list.push({ value: cur, label: cur });
+  const names = Array.from(
+    new Set(
+      districts.value
+        .map((d: AnyObj) => String(d.name || "").trim())
+        .filter(Boolean),
+    ),
+  );
+  const canonicalByKey = new Map<string, string>();
+  for (const name of names) canonicalByKey.set(name.toLowerCase(), name);
+  const counts = new Map<string, number>();
+  for (const o of allOrders.value) {
+    if (o.status === "cancelled") continue;
+    const raw = orderDistrict(o).trim();
+    if (!raw) continue;
+    const name = canonicalByKey.get(raw.toLowerCase()) || raw;
+    counts.set(name, (counts.get(name) || 0) + 1);
   }
-  return [{ value: "", label: "— не выбран —" }, ...list];
+  const cur = String(orderForm.district || "").trim();
+  if (cur && !names.includes(cur)) names.push(cur);
+  names.sort((a, b) => {
+    const diff = (counts.get(b) || 0) - (counts.get(a) || 0);
+    if (diff !== 0) return diff;
+    return a.localeCompare(b, "ru");
+  });
+  return [
+    { value: "", label: "— не выбран —" },
+    ...names.map((name) => ({ value: name, label: name })),
+  ];
 });
 const orderCourierSelectOptions = computed(() => {
   const list = couriers.value.map((c: AnyObj) => ({
@@ -1309,6 +1298,7 @@ function openNewOrder() {
     status: "new",
     note: "",
     isOrg: false,
+    sendPhone: false,
   });
   addressQuery.value = "";
   activeOrder.value = null;
@@ -1326,6 +1316,7 @@ function openEditOrder(o: AnyObj) {
   editingDraftId.value = "";
   keepFormPhone.value = true;
   Object.assign(orderForm, JSON.parse(JSON.stringify(o)));
+  orderForm.sendPhone = !!orderForm.sendPhone;
   orderForm.pumpQty = Number(orderForm.pumpQty) || 0;
   if (!orderForm.depositBottles && Number(orderForm.deposit) > 0) {
     const dep = Number(settings.value.deposit || 600);
@@ -1382,6 +1373,7 @@ async function saveOrderForm() {
       orderForm.pricePerBottle === "" || orderForm.pricePerBottle == null
         ? null
         : Number(orderForm.pricePerBottle),
+    sendPhone: !!orderForm.sendPhone,
     deliveryDate: workday(orderForm.deliveryDate || selectedDate.value),
     status: isNew
       ? orderForm.courierId
@@ -3460,21 +3452,6 @@ onUnmounted(() => {
                   Сохранить ключ
                 </button>
               </section>
-              <section class="m-panel">
-                <div class="m-label" style="margin-top: 0">Google Таблица</div>
-                <label class="m-check-inline">
-                  <input
-                    type="checkbox"
-                    :checked="bridgeSendPhone"
-                    @change="toggleBridgeSendPhone"
-                  />
-                  Отправлять телефон клиента в таблицу
-                </label>
-                <p class="m-hint">
-                  По умолчанию телефон не отправляется — в таблицу идут адрес,
-                  бутыли, район, оплата и примечание.
-                </p>
-              </section>
             </template>
           </template>
         </template>
@@ -3987,6 +3964,10 @@ onUnmounted(() => {
             placeholder="+7…"
             @input="keepFormPhone = true"
           />
+          <label class="m-check-inline m-send-phone-check">
+            <input v-model="orderForm.sendPhone" type="checkbox" />
+            Нужен номер
+          </label>
           <div v-if="lastCallForOrderForm" class="m-last-call">
             <span>
               Последний звонок:

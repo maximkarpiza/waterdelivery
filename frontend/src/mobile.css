@@ -1043,6 +1043,10 @@ html[data-theme="dark"] .m-dd-menu {
   width: 18px;
   height: 18px;
 }
+.m-send-phone-check {
+  margin-left: 0;
+  margin-top: 8px;
+}
 .m-bottle-pay {
   flex: 1 1 auto;
   min-width: 0;
