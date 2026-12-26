@@ -927,6 +927,7 @@ const editingOrder = ref<AnyObj | null>(null);
 const editingDraftId = ref("");
 const keepFormPhone = ref(false);
 const priceCustom = ref(false);
+const contactOpen = ref(false);
 const deliveryDateInput = ref<HTMLInputElement | null>(null);
 const bottleButtonsRow = ref<HTMLElement | null>(null);
 const bottleButtonCount = ref(7);
@@ -1303,6 +1304,7 @@ function openNewOrder() {
   addressQuery.value = "";
   activeOrder.value = null;
   priceCustom.value = false;
+  contactOpen.value = true;
   recalcForm();
   autoFillBaselineMobile = JSON.parse(JSON.stringify(orderForm));
   sheet.value = "new";
@@ -1326,6 +1328,7 @@ function openEditOrder(o: AnyObj) {
   }
   addressQuery.value = orderForm.addressText || "";
   showSuggest.value = false;
+  contactOpen.value = !orderForm.phone;
   priceCustom.value =
     orderForm.pricePerBottle != null && orderForm.pricePerBottle !== "";
   if (!priceCustom.value) {
@@ -3762,242 +3765,274 @@ onUnmounted(() => {
             }}</b>
             <button class="m-icon-btn" @click="closeSheet">✕</button>
           </div>
-          <label class="m-label">Адрес</label>
-          <div class="m-addr-wrap">
-            <input
-              v-model="addressQuery"
-              class="m-input"
-              placeholder="Начните вводить адрес…"
-              @focus="showSuggest = true"
-              @input="onMobileAddressInput"
-            />
-            <div
-              v-if="showSuggest && addressSuggestions.length"
-              class="m-suggest"
-            >
-              <button
-                v-for="a in addressSuggestions"
-                :key="a.id"
-                class="m-suggest-row"
-                @mousedown.prevent="pickAddress(a)"
-              >
-                <b>{{ a.canonical }}</b>
-                <small
-                  >{{ districtName(a.districtId) }} ·
-                  {{ addressLabel(a) }}</small
-                >
-              </button>
-            </div>
-          </div>
-          <div class="m-form-grid">
-            <div>
-              <label class="m-label">Район</label>
-              <MSelect
-                v-model="orderForm.district"
-                :options="districtSelectOptions"
-                aria-label="Район"
-              />
-            </div>
-            <div>
-              <label class="m-label">Курьер</label>
-              <MSelect
-                v-model="orderForm.courierId"
-                :options="orderCourierSelectOptions"
-                aria-label="Курьер"
-              />
-            </div>
-          </div>
-          <label class="m-label">День доставки</label>
-          <div class="m-date-quick">
-            <button
-              v-for="opt in quickDeliveryOptions"
-              :key="opt.date"
-              type="button"
-              class="m-date-quick-btn"
-              :class="{ on: orderForm.deliveryDate === opt.date }"
-              :title="`${fmtDateRu(opt.date)} · ${opt.weekday}`"
-              @click="orderForm.deliveryDate = opt.date"
-            >
-              {{ opt.label }}
-            </button>
-            <button
-              type="button"
-              class="m-date-quick-btn m-date-cal-btn"
-              :class="{
-                on: !quickDeliveryDates.includes(orderForm.deliveryDate),
-              }"
-              title="Выбрать дату в календаре"
-              aria-label="Выбрать дату в календаре"
-              @click="openDeliveryCalendar"
-            >
-              📅
-            </button>
-          </div>
-          <input
-            ref="deliveryDateInput"
-            v-model="orderForm.deliveryDate"
-            type="date"
-            class="m-date-native"
-            tabindex="-1"
-            aria-hidden="true"
-            @change="onDeliveryDatePicked"
-          />
-          <div class="m-date-selected">
-            Выбрано: {{ fmtDateRu(orderForm.deliveryDate) }} ·
-            {{ weekdayLabel(orderForm.deliveryDate) }}
-          </div>
-          <label class="m-label">Количество бутылей</label>
-          <div ref="bottleButtonsRow" class="m-bottle-btns">
-            <button
-              v-for="n in mobileBottleButtons"
-              :key="n"
-              type="button"
-              class="m-bottle-btn"
-              :class="{ on: Number(orderForm.bottles) === n }"
-              @click="
-                orderForm.bottles = n;
-                recalcForm();
-              "
-            >
-              {{ n }}
-            </button>
-          </div>
-          <div class="m-bottle-input-row">
-            <input
-              v-model.number="orderForm.bottles"
-              type="number"
-              min="1"
-              class="m-input m-bottle-edit"
-              aria-label="Количество бутылей"
-              @input="recalcForm"
-            />
-            <label class="m-check-inline m-bottle-exchange">
-              <input
-                type="checkbox"
-                :checked="orderForm.kind === 'exchange'"
-                @change="
-                  orderForm.kind = ($event.target as HTMLInputElement).checked
-                    ? 'exchange'
-                    : 'water';
-                  recalcForm();
-                "
-              />
-              Обмен
-            </label>
-            <MSelect
-              v-model="orderForm.payment"
-              class="m-bottle-pay-dd"
-              :options="PAYMENT_OPTIONS"
-              aria-label="Тип оплаты"
-            />
-          </div>
-          <div class="m-form-grid">
-            <div>
-              <label class="m-label"
-                >Помпы, шт ({{ settings.pump_price || 0 }} ₽)</label
-              >
-              <input
-                v-model.number="orderForm.pumpQty"
-                type="number"
-                min="0"
-                class="m-input"
-                @input="recalcForm"
-              />
-            </div>
-            <div>
-              <label class="m-label"
-                >Залоги, бут ({{ settings.deposit || 600 }} ₽)</label
-              >
-              <input
-                v-model.number="orderForm.depositBottles"
-                type="number"
-                min="0"
-                class="m-input"
-                @input="recalcForm"
-              />
-            </div>
-            <div>
-              <label class="m-label">Цена за бут., ₽</label>
-              <div class="m-price-wrap">
+          <div class="m-form-scroll">
+            <section class="m-form-group">
+              <div class="m-form-group-title">Куда и когда</div>
+              <label class="m-label">Адрес</label>
+              <div class="m-addr-wrap">
                 <input
-                  :value="orderForm.pricePerBottle ?? ''"
-                  type="number"
-                  class="m-input m-price-input"
-                  placeholder="по тарифу"
-                  @input="onPriceInput"
+                  v-model="addressQuery"
+                  class="m-input"
+                  placeholder="Начните вводить адрес…"
+                  @focus="showSuggest = true"
+                  @input="onMobileAddressInput"
                 />
-                <button
-                  v-if="
-                    orderForm.pricePerBottle !== null &&
-                    orderForm.pricePerBottle !== ''
-                  "
-                  type="button"
-                  class="m-price-clear"
-                  title="Очистить цену"
-                  aria-label="Очистить цену"
-                  @click="clearPrice"
+                <div
+                  v-if="showSuggest && addressSuggestions.length"
+                  class="m-suggest"
                 >
-                  ✕
+                  <button
+                    v-for="a in addressSuggestions"
+                    :key="a.id"
+                    class="m-suggest-row"
+                    @mousedown.prevent="pickAddress(a)"
+                  >
+                    <b>{{ a.canonical }}</b>
+                    <small
+                      >{{ districtName(a.districtId) }} ·
+                      {{ addressLabel(a) }}</small
+                    >
+                  </button>
+                </div>
+              </div>
+              <div class="m-form-grid">
+                <div>
+                  <label class="m-label">Район</label>
+                  <MSelect
+                    v-model="orderForm.district"
+                    :options="districtSelectOptions"
+                    aria-label="Район"
+                  />
+                </div>
+                <div>
+                  <label class="m-label">Курьер</label>
+                  <MSelect
+                    v-model="orderForm.courierId"
+                    :options="orderCourierSelectOptions"
+                    aria-label="Курьер"
+                  />
+                </div>
+              </div>
+              <label class="m-label">День доставки</label>
+              <div class="m-date-quick">
+                <button
+                  v-for="opt in quickDeliveryOptions"
+                  :key="opt.date"
+                  type="button"
+                  class="m-date-quick-btn"
+                  :class="{ on: orderForm.deliveryDate === opt.date }"
+                  :title="`${fmtDateRu(opt.date)} · ${opt.weekday}`"
+                  @click="orderForm.deliveryDate = opt.date"
+                >
+                  {{ opt.label }}
+                </button>
+                <button
+                  type="button"
+                  class="m-date-quick-btn m-date-cal-btn"
+                  :class="{
+                    on: !quickDeliveryDates.includes(orderForm.deliveryDate),
+                  }"
+                  title="Выбрать дату в календаре"
+                  aria-label="Выбрать дату в календаре"
+                  @click="openDeliveryCalendar"
+                >
+                  📅
                 </button>
               </div>
-            </div>
-            <div>
-              <label class="m-label">Сумма заказа, ₽</label>
               <input
-                v-model.number="orderForm.priceTotal"
-                type="number"
-                class="m-input"
+                ref="deliveryDateInput"
+                v-model="orderForm.deliveryDate"
+                type="date"
+                class="m-date-native"
+                tabindex="-1"
+                aria-hidden="true"
+                @change="onDeliveryDatePicked"
               />
-            </div>
-          </div>
-          <label class="m-label">Примечание</label>
-          <input
-            v-model="orderForm.note"
-            class="m-input"
-            placeholder="подъезд, этаж, что учесть…"
-          />
-          <label class="m-label">Телефон</label>
-          <input
-            v-model="orderForm.phone"
-            class="m-input"
-            inputmode="tel"
-            placeholder="+7…"
-            @input="keepFormPhone = true"
-          />
-          <label class="m-check-inline m-send-phone-check">
-            <input v-model="orderForm.sendPhone" type="checkbox" />
-            Нужен номер
-          </label>
-          <div v-if="lastCallForOrderForm" class="m-last-call">
-            <span>
-              Последний звонок:
-              <b>{{ lastCallForOrderForm.phone || "скрытый номер" }}</b>
-              <template v-if="lastCallForOrderForm.name">
-                · {{ lastCallForOrderForm.name }}</template
+              <div class="m-date-selected">
+                Выбрано: {{ fmtDateRu(orderForm.deliveryDate) }} ·
+                {{ weekdayLabel(orderForm.deliveryDate) }}
+              </div>
+            </section>
+            <section class="m-form-group">
+              <div class="m-form-group-title">Заказ</div>
+              <label class="m-label">Количество бутылей</label>
+              <div ref="bottleButtonsRow" class="m-bottle-btns">
+                <button
+                  v-for="n in mobileBottleButtons"
+                  :key="n"
+                  type="button"
+                  class="m-bottle-btn"
+                  :class="{ on: Number(orderForm.bottles) === n }"
+                  @click="
+                    orderForm.bottles = n;
+                    recalcForm();
+                  "
+                >
+                  {{ n }}
+                </button>
+              </div>
+              <div class="m-bottle-input-row">
+                <input
+                  v-model.number="orderForm.bottles"
+                  type="number"
+                  min="1"
+                  class="m-input m-bottle-edit"
+                  aria-label="Количество бутылей"
+                  @input="recalcForm"
+                />
+                <label class="m-check-inline m-bottle-exchange">
+                  <input
+                    type="checkbox"
+                    :checked="orderForm.kind === 'exchange'"
+                    @change="
+                      orderForm.kind = ($event.target as HTMLInputElement)
+                        .checked
+                        ? 'exchange'
+                        : 'water';
+                      recalcForm();
+                    "
+                  />
+                  Обмен
+                </label>
+                <MSelect
+                  v-model="orderForm.payment"
+                  class="m-bottle-pay-dd"
+                  :options="PAYMENT_OPTIONS"
+                  aria-label="Тип оплаты"
+                />
+              </div>
+              <div class="m-form-grid">
+                <div>
+                  <label class="m-label"
+                    >Помпы, шт ({{ settings.pump_price || 0 }} ₽)</label
+                  >
+                  <input
+                    v-model.number="orderForm.pumpQty"
+                    type="number"
+                    min="0"
+                    class="m-input"
+                    @input="recalcForm"
+                  />
+                </div>
+                <div>
+                  <label class="m-label"
+                    >Залоги, бут ({{ settings.deposit || 600 }} ₽)</label
+                  >
+                  <input
+                    v-model.number="orderForm.depositBottles"
+                    type="number"
+                    min="0"
+                    class="m-input"
+                    @input="recalcForm"
+                  />
+                </div>
+                <div>
+                  <label class="m-label">Цена за бут., ₽</label>
+                  <div class="m-price-wrap">
+                    <input
+                      :value="orderForm.pricePerBottle ?? ''"
+                      type="number"
+                      class="m-input m-price-input"
+                      placeholder="по тарифу"
+                      @input="onPriceInput"
+                    />
+                    <button
+                      v-if="
+                        orderForm.pricePerBottle !== null &&
+                        orderForm.pricePerBottle !== ''
+                      "
+                      type="button"
+                      class="m-price-clear"
+                      title="Очистить цену"
+                      aria-label="Очистить цену"
+                      @click="clearPrice"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label class="m-label">Сумма заказа, ₽</label>
+                  <input
+                    v-model.number="orderForm.priceTotal"
+                    type="number"
+                    class="m-input"
+                  />
+                </div>
+              </div>
+              <label class="m-label">Примечание</label>
+              <input
+                v-model="orderForm.note"
+                class="m-input"
+                placeholder="подъезд, этаж, что учесть…"
+              />
+            </section>
+            <section class="m-form-group">
+              <button
+                type="button"
+                class="m-contact-toggle"
+                :aria-expanded="contactOpen"
+                @click="contactOpen = !contactOpen"
               >
-              · {{ fmtCallTime(lastCallForOrderForm.incomingAt) }}
-            </span>
-            <button
-              v-if="lastCallForOrderForm.phone"
-              class="m-btn small soft"
-              @click.stop="dialPhone(lastCallForOrderForm.phone)"
-            >
-              Позвонить
+                <span class="m-contact-title">Контакт</span>
+                <span class="m-contact-summary">
+                  {{ orderForm.phone || "телефон не указан" }}
+                  <template v-if="orderForm.sendPhone">
+                    · номер в таблицу</template
+                  >
+                </span>
+                <span class="m-contact-caret" :class="{ open: contactOpen }"
+                  >⌄</span
+                >
+              </button>
+              <div v-if="contactOpen" class="m-contact-body">
+                <label class="m-label">Телефон</label>
+                <input
+                  v-model="orderForm.phone"
+                  class="m-input"
+                  inputmode="tel"
+                  placeholder="+7…"
+                  @input="keepFormPhone = true"
+                />
+                <label class="m-check-inline m-send-phone-check">
+                  <input v-model="orderForm.sendPhone" type="checkbox" />
+                  Нужен номер
+                </label>
+                <div v-if="lastCallForOrderForm" class="m-last-call">
+                  <span>
+                    Последний звонок:
+                    <b>{{ lastCallForOrderForm.phone || "скрытый номер" }}</b>
+                    <template v-if="lastCallForOrderForm.name">
+                      · {{ lastCallForOrderForm.name }}</template
+                    >
+                    · {{ fmtCallTime(lastCallForOrderForm.incomingAt) }}
+                  </span>
+                  <button
+                    v-if="lastCallForOrderForm.phone"
+                    class="m-btn small soft"
+                    @click.stop="dialPhone(lastCallForOrderForm.phone)"
+                  >
+                    Позвонить
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+          <div class="m-form-footer">
+            <div class="m-form-total">
+              <small>Сумма заказа</small>
+              <b>{{ Number(orderForm.priceTotal) || 0 }} ₽</b>
+            </div>
+            <button class="m-btn primary grow" @click="saveOrderForm">
+              {{
+                editingDraftId
+                  ? "Сохранить звонок"
+                  : editingOrder
+                    ? "Сохранить заказ"
+                    : "Создать заказ"
+              }}
             </button>
           </div>
-          <button
-            class="m-btn primary wide"
-            style="margin-top: 12px"
-            @click="saveOrderForm"
-          >
-            {{
-              editingDraftId
-                ? "Сохранить звонок"
-                : editingOrder
-                  ? "Сохранить заказ"
-                  : "Создать заказ"
-            }}
-          </button>
         </template>
 
         <!-- Звонки -->
