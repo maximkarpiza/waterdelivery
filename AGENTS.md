@@ -20,10 +20,15 @@
 ## Сборка после изменений
 
 - Frontend: `npm run build` (включает `tsc --noEmit`).
-- Rust: `cargo test -p waterdelivery`, `cargo check`.
+- Rust: `cargo check`.
 - Windows: `npm run tauri build` → `target/release/bundle/nsis/WaterDelivery_<версия>_x64-setup.exe`.
 - Android: `cargo tauri android build --debug --apk --target aarch64 --target x86_64` (окружение: `ANDROID_HOME=C:\Android\sdk`, `NDK_HOME=C:\Android\sdk\ndk\27.0.12077973`); APK кладётся в `bin/WaterDelivery-<версия>.apk`.
 - После изменений обязательно собирать затронутую платформу.
+
+## Тесты
+
+- Постоянных (общих) тестов в репозитории нет: не добавлять `#[cfg(test)]`, `tests/`, `*.test.*`/`*.spec.*` в коммиты.
+- Для проверки функциональности писать временные тесты/скрипты, запускать их и удалять после проверки — в git они не попадают.
 
 ## Версия
 

@@ -2,7 +2,7 @@
 
 Единое настольное (Windows) и мобильное (Android) приложение для автоматизации доставки воды: заказы и канбан, адреса и районы, касса/зарплата/отчёты, планировщик рейсов, звонки и черновики заказов, сотрудники и доступы. Клиенты работают с облачной PostgreSQL (Amvera, `api.*`) через журнал операций с локальной SQLite-копией и очередью мутаций — приложение продолжает работать без сети.
 
-Версия 1.0.15. Переписывание Go + Wails 3 v0.2.81 на Rust + Tauri 2 с новым интерфейсом (React + TypeScript + Vite). Функциональная спецификация — в `docs/research/` (отчёты по исходному Go-проекту).
+Версия 1.0.16. Переписывание Go + Wails 3 v0.2.81 на Rust + Tauri 2 с новым интерфейсом (React + TypeScript + Vite). Функциональная спецификация — в `docs/research/` (отчёты по исходному Go-проекту).
 
 ## Структура
 
@@ -17,7 +17,7 @@ src-tauri/              Rust-ядро и Tauri-оболочка
   src/ops.rs            применение операций (LWW), патчи, слияние адресов, история заказов
   src/calls.rs          черновики звонков, call_records.db, общая история звонков, Google-мост истории
   src/bridge.rs         мост заказов в Google Таблицу (Android)
-  src/routesort/        планировщик «Маршруты» (порт internal/routesort, 36 тестов)
+  src/routesort/        планировщик «Маршруты» (порт internal/routesort)
   src/autoroute.rs      авто-маршрут заказов (routing.go/geo.go через crate wd-routing)
   src/update.rs         обновление Windows (GitHub Releases, докачка, установка)
   src/native.rs         Tauri-плагин water-native (Android-натив)
@@ -64,7 +64,7 @@ npm run tauri android build -- --debug --apk --target aarch64 --target x86_64
 - [architecture.md](docs/architecture.md) — архитектура, потоки данных, синхронизация, роли, правила.
 - [database.md](docs/database.md) — облачная БД, функции `api.*`, локальная SQLite, миграции.
 - [client.md](docs/client.md) — Windows/Android: экраны, формы, команды `wd_api`, Android-натив.
-- [development.md](docs/development.md) — тулчейн, сборка Windows и Android, тесты, релизы.
+- [development.md](docs/development.md) — тулчейн, сборка Windows и Android, проверка, релизы.
 - [design.md](docs/design.md) — дизайн-система «Водовоз».
 - [security.md](docs/security.md) — доступы, токены, риски, 152-ФЗ.
 - [plan.md](docs/plan.md) — план и ход переписывания, паритет с Go v0.2.81.

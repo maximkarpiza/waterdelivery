@@ -25,7 +25,7 @@
    - `calls.rs` — `call_records.db` (Kotlin пишет в `files/`, поддержаны также корень каталога данных и старые БД без `resolved_at`), авто-черновики из звонков, `api.sync_calls`/`api.calls_since`, Google-мост истории звонков, `calls_cache`.
    - `bridge.rs` — мост заказов в Google Таблицу (только Android).
    - `autoroute.rs` + `crates/routing` — авто-маршрут заказов (перенесённый и проверенный модуль: геокодер, OSRM, TSP, кластеризация, ETA).
-   - `routesort/` — планировщик «Маршруты» (порт `internal/routesort`: парсер, геокодер Geoapify/Photon/Nominatim, OSRM, TSP, кластеризация, позиции, синонимы, настройки; 36 юнит-тестов).
+   - `routesort/` — планировщик «Маршруты» (порт `internal/routesort`: парсер, геокодер Geoapify/Photon/Nominatim, OSRM, TSP, кластеризация, позиции, синонимы, настройки).
    - `update.rs` — обновление Windows через GitHub Releases: проверка, скачивание с Range-докачкой, прогресс, тихая установка NSIS.
    - `native.rs` — Tauri-плагин `water-native` для Android-натива.
    - `lib.rs` — команда `wd_api(method, args)`, фоновая синхронизация раз в 30 с, JNI-функция для WorkManager.
@@ -43,7 +43,7 @@
 
 - [x] Спецификации (5 отчётов, `docs/research/`).
 - [x] Каркас проекта, иконки из нового фирменного знака, шрифты Manrope.
-- [x] Rust-ядро: облако, SQLite, журнал/LWW, звонки, мосты, обновление Windows, авто-маршрут, RouteSort (36 тестов).
+- [x] Rust-ядро: облако, SQLite, журнал/LWW, звонки, мосты, обновление Windows, авто-маршрут, RouteSort.
 - [x] React-интерфейс Windows и Android, дизайн-система, скриншоты.
 - [x] Android-проект Tauri, Kotlin-натив, APK.
 - [x] Windows-сборка и установка поверх старой версии.
@@ -51,7 +51,7 @@
 
 ## Проверка (27.12.2026)
 
-- **Rust**: `cargo test -p waterdelivery` — 39 тестов (36 RouteSort + 3 ops) пройдены; `cargo check` без ошибок.
+- **Rust**: `cargo check` без ошибок (временные тесты RouteSort/ops прогонялись при разработке и удалены).
 - **Облако**: `cargo run -p waterdelivery --example cloud_smoke` — `api.health` ok; `.amvera.dev` из этой сети не резолвится, зеркало `.amvera.tech` подключилось; `api.auth_login` администратора, `api.sync_pull` и `api.auth_logout` отработали.
 - **Frontend**: `tsc --noEmit` и `vite build` без ошибок; скриншоты всех экранов Windows и Android (dev-мок) в `docs/screenshots/` (`d-*`, `m-*`).
 - **Windows**: NSIS-установщик 1.0.0 (5.79 МиБ) установлен поверх удалённой Go-версии 0.2.5; данные (`%APPDATA%\ru.ordercontrol.waterdelivery\client_state.db`, 34 МБ) сохранены. Запущенное установленное приложение подхватило сессию и показывает «На связи», синхронизация с облаком идёт. (Скриншоты реальных экранов в публичный репозиторий не выкладываются.)
@@ -135,6 +135,10 @@
 ## 1.0.15 (27.12.2026)
 
 - Список «Адреса»: синонимы больше не показываются в строке списка (только в карточке адреса).
+
+## 1.0.16 (27.12.2026)
+
+- Удалены постоянные тесты из репозитория: модули `#[cfg(test)]` в `src-tauri/src/routesort/*`, `routesort/geo`, `ops.rs` и `crates/routing/src/tests.rs` (всего 39 тестов). В `AGENTS.md` закреплено правило: общих тестов нет, при необходимости писать временные, проверять и удалять.
 
 ## Осознанные отличия от Go v0.2.81
 

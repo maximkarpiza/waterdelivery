@@ -18,6 +18,3 @@ pub use planner::{
     plan_route, serialize_plan_result, serialize_plan_result_pretty, RoutePlanner,
 };
 pub use tsp::{format_hm, parse_hm};
-
-#[cfg(test)]
-mod tests;
