@@ -81,6 +81,14 @@ object CallStore {
         }
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_call_records_phone ON $TABLE(phone)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_call_records_call_log ON $TABLE(call_log_id)")
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS call_callbacks (
+                phone TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                PRIMARY KEY(phone, at)
+            )"""
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_call_callbacks_at ON call_callbacks(at)")
         return db
     }
 
@@ -270,8 +278,15 @@ object CallStore {
         var resolved = 0
         val db = open(context)
         db.use { d ->
+            d.delete("call_callbacks", "at < ?", arrayOf((now - 14L * 24L * 60L * 60L * 1000L).toString()))
             for (entry in outgoing.sortedBy { it.date }) {
                 val phone = PhoneNormalizer.normalize(entry.number) ?: continue
+                // Запоминаем исходящий перезвон: Rust закроет по нему общие пропущенные в облаке.
+                val cb = ContentValues().apply {
+                    put("phone", phone)
+                    put("at", entry.date.takeIf { it > 0 } ?: now)
+                }
+                d.insertWithOnConflict("call_callbacks", null, cb, SQLiteDatabase.CONFLICT_REPLACE)
                 val ids = ArrayList<Pair<Long, Int>>()
                 d.rawQuery(
                     "SELECT id, duration_sec FROM $TABLE WHERE phone = ? AND type = ? " +

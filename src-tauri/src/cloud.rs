@@ -254,3 +254,26 @@ pub async fn calls_since(pool: &PgPool, token: &str, since: i64) -> Result<Value
         .await
         .map_err(err_from_sqlx)
 }
+
+pub async fn calls_ack(
+    pool: &PgPool,
+    token: &str,
+    id: &str,
+    action: &str,
+) -> Result<Value, CloudError> {
+    sqlx::query_scalar::<_, Value>("SELECT api.calls_ack($1, $2, $3)")
+        .bind(token)
+        .bind(id)
+        .bind(action)
+        .fetch_one(pool)
+        .await
+        .map_err(err_from_sqlx)
+}
+
+pub async fn auth_passwords(pool: &PgPool, token: &str) -> Result<Value, CloudError> {
+    sqlx::query_scalar::<_, Value>("SELECT api.auth_passwords($1)")
+        .bind(token)
+        .fetch_one(pool)
+        .await
+        .map_err(err_from_sqlx)
+}

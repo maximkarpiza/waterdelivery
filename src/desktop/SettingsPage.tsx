@@ -75,6 +75,9 @@ export function SettingsPage() {
   const [groupRadius, setGroupRadius] = useState(
     () => settings.group_radius || "100",
   );
+  const [missedMin, setMissedMin] = useState(
+    () => settings.missed_callback_min || "10",
+  );
   const [geoKey, setGeoKey] = useState(() => settings.geoapify_key || "");
   const [holidaysText, setHolidaysText] = useState(() =>
     holidaysList(settings).join("\n"),
@@ -180,6 +183,21 @@ export function SettingsPage() {
 
   const saveGeoKey = async () => {
     await saveSetting("geoapify_key", geoKey.trim(), "Ключ Geoapify сохранён");
+  };
+
+  const saveMissed = async () => {
+    const n = Math.max(
+      0,
+      Math.min(2880, Math.round(Number(missedMin.replace(",", ".")) || 0)),
+    );
+    if (
+      await saveSetting(
+        "missed_callback_min",
+        String(n),
+        "Время для пропущенных сохранено",
+      )
+    )
+      setMissedMin(String(n));
   };
 
   const saveNumbers = async () => {
@@ -564,6 +582,34 @@ export function SettingsPage() {
               disabled={!!busyKey}
             >
               Сохранить ключ
+            </button>
+          </div>
+        </div>
+
+        <div className="panel">
+          <div className="panel-head">
+            <div className="panel-title grow">Пропущенные звонки</div>
+          </div>
+          <Field
+            label="Передавать другим диспетчерам через, мин"
+            hint="Если никто не перезвонил клиенту за это время, пропущенный звонок появится у всех диспетчеров (0…2880). 0 — сразу."
+          >
+            <input
+              className="input"
+              type="number"
+              min={0}
+              max={2880}
+              value={missedMin}
+              onChange={(e) => setMissedMin(e.target.value)}
+            />
+          </Field>
+          <div className="row gap8 mt12">
+            <button
+              className="btn primary sm"
+              onClick={() => void saveMissed()}
+              disabled={!!busyKey}
+            >
+              <Save size={14} /> Сохранить
             </button>
           </div>
         </div>

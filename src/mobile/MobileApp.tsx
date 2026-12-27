@@ -20,6 +20,7 @@ import {
   Copy,
   Download,
   Eye,
+  KeyRound,
   LogOut,
   MoreHorizontal,
   Pencil,
@@ -53,6 +54,7 @@ import {
   fmtHistoryTime,
   fmtTime,
   formatHistoryChanges,
+  generatePassword,
   holidaysList,
   lastCallForAddress,
   lastCallForOrder,
@@ -702,12 +704,16 @@ export function MobileApp() {
     setCallsLoading(true);
     try {
       const map = new Map<string, CallItem>();
+      const deletedKeys = new Set<string>();
       if (isDispatcher) {
         for (const c of sharedCalls) {
-          map.set(`${callPhoneKey(c.phone)}:${Number(c.incomingAt || 0)}`, {
-            ...c,
-            localId: null,
-          });
+          const key = `${callPhoneKey(c.phone)}:${Number(c.incomingAt || 0)}`;
+          if (c.deleted) {
+            deletedKeys.add(key);
+            map.delete(key);
+            continue;
+          }
+          map.set(key, { ...c, sharedId: c.id, localId: null });
         }
       }
       try {
@@ -716,10 +722,33 @@ export function MobileApp() {
         if (Array.isArray(arr)) {
           for (const c of arr) {
             const key = `${callPhoneKey(c.phone)}:${Number(c.incomingAt || 0)}`;
+            if (deletedKeys.has(key)) continue;
             const existing = map.get(key);
+            const sharedId = existing?.sharedId;
+            const localPendingMissed = c.type === "missed" && !c.processed;
+            if (
+              existing &&
+              (existing.processed || existing.type !== "missed") &&
+              localPendingMissed
+            ) {
+              // Общий звонок уже закрыт другим диспетчером — показываем как закрытый.
+              map.set(key, {
+                ...existing,
+                ...c,
+                id: sharedId,
+                sharedId,
+                type: existing.type,
+                processed: true,
+                localId: Number(c.id) || 0,
+                userName: existing.userName || me.name || "",
+              });
+              continue;
+            }
             map.set(key, {
               ...(existing || {}),
               ...c,
+              id: sharedId || c.id,
+              sharedId,
               localId: Number(c.id) || 0,
               userName: existing?.userName || me.name || "",
             });
@@ -729,14 +758,30 @@ export function MobileApp() {
         /* локальный журнал недоступен */
       }
       setCalls(
-        Array.from(map.values()).sort(
-          (a, b) => Number(b.incomingAt || 0) - Number(a.incomingAt || 0),
-        ),
+        Array.from(map.values())
+          .filter((c) => !c.deleted)
+          .sort(
+            (a, b) => Number(b.incomingAt || 0) - Number(a.incomingAt || 0),
+          ),
       );
     } finally {
       setCallsLoading(false);
     }
   }, [isDispatcher, sharedCalls, me.name]);
+
+  useEffect(() => {
+    if (tab !== "drafts" || !isDispatcher) return;
+    void st
+      .call<any>("refresh_calls")
+      .then((s) => s && applyState(s))
+      .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  useEffect(() => {
+    if (tab === "drafts") void loadCalls();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, sharedCalls]);
 
   const openCalls = () => {
     setSheet({ type: "calls" });
@@ -745,18 +790,30 @@ export function MobileApp() {
 
   const isLocalCall = (c: CallItem) => Number(c.localId || 0) > 0;
   const isUnresolvedMissed = (c: CallItem) =>
-    c.type === "missed" && !c.processed;
+    c.type === "missed" && !c.processed && !c.deleted;
   const ackMissedCall = async (c: CallItem) => {
-    if (!isLocalCall(c) || !isUnresolvedMissed(c)) return;
+    if (!isUnresolvedMissed(c)) return;
     try {
-      const res = await nativeCall<any>("markCallProcessed", {
-        id: Number(c.localId),
-      });
-      if (res && res.ok === false) {
-        st.toast(res.error || "Не удалось отметить заказ");
+      if (isLocalCall(c)) {
+        const res = await nativeCall<any>("markCallProcessed", {
+          id: Number(c.localId),
+        });
+        if (res && res.ok === false) {
+          st.toast(res.error || "Не удалось отметить заказ");
+          return;
+        }
+      }
+      if (c.sharedId) {
+        const res = await st.call<any>("ack_call", c.sharedId, "resolved");
+        if (res?.ok === false) {
+          st.toast(res.error || "Не удалось обновить звонок");
+          return;
+        }
+        if (res?.state) applyState(res.state);
+      } else if (!isLocalCall(c)) {
         return;
       }
-      st.toast("Заказ принят");
+      st.toast("Перезвонил — звонок закрыт");
       await loadCalls();
       void st.doSync();
     } catch {
@@ -764,21 +821,31 @@ export function MobileApp() {
     }
   };
   const removeMissedCall = async (c: CallItem) => {
-    if (!isLocalCall(c) || !isUnresolvedMissed(c)) return;
+    if (!isUnresolvedMissed(c) && !c.sharedId) return;
     const ok = await st.confirm({
       title: "Удалить пропущенный звонок?",
-      text: "Заказ по нему не будет создан.",
+      text: "Заказ по нему не будет создан, у всех диспетчеров он тоже исчезнет.",
       okLabel: "Удалить",
       danger: true,
     });
     if (!ok) return;
     try {
-      const res = await nativeCall<any>("deleteCall", {
-        id: Number(c.localId),
-      });
-      if (res && res.ok === false) {
-        st.toast(res.error || "Не удалось удалить звонок");
-        return;
+      if (isLocalCall(c)) {
+        const res = await nativeCall<any>("deleteCall", {
+          id: Number(c.localId),
+        });
+        if (res && res.ok === false) {
+          st.toast(res.error || "Не удалось удалить звонок");
+          return;
+        }
+      }
+      if (c.sharedId) {
+        const res = await st.call<any>("ack_call", c.sharedId, "delete");
+        if (res?.ok === false) {
+          st.toast(res.error || "Не удалось удалить звонок");
+          return;
+        }
+        if (res?.state) applyState(res.state);
       }
       st.toast("Пропущенный звонок удалён");
       await loadCalls();
@@ -1067,7 +1134,59 @@ export function MobileApp() {
     v !== undefined && v !== null && v !== false && v !== 0 && v !== "";
   void quickDateValues;
   void truthy;
-  const staffUsers = users.filter((u) => u.id !== "u-admin");
+  const staffUsers = users.slice().sort((a, b) => {
+    if (a.id === "u-admin") return -1;
+    if (b.id === "u-admin") return 1;
+    return String(a.name || "").localeCompare(String(b.name || ""), "ru");
+  });
+  const unresolvedMissed = calls.filter(isUnresolvedMissed);
+  const [passwords, setPasswords] = useState<Record<string, string>>({});
+  const reloadPasswords = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const res = await st.call<any>("get_user_passwords");
+      if (res?.ok) setPasswords(res.passwords || {});
+    } catch {
+      /* пароли недоступны без сети */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin]);
+  useEffect(() => {
+    void reloadPasswords();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, users]);
+  const copyCreds = async (u: User) => {
+    const pw = passwords[u.id] || "";
+    const text = `WaterDelivery\nЛогин: ${u.login || ""}${pw ? `\nПароль: ${pw}` : ""}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      st.toast(
+        pw
+          ? "Логин и пароль скопированы"
+          : "Логин скопирован (пароль не сохранён)",
+      );
+    } catch {
+      st.toast("Не удалось скопировать");
+    }
+  };
+  const generateForUser = async (u: User) => {
+    const pw = generatePassword();
+    try {
+      const state = await st.mutate("user", {
+        id: u.id,
+        password: pw,
+        updatedAt: Date.now(),
+      });
+      if (state?.lastError) {
+        st.toast(state.lastError);
+        return;
+      }
+      setPasswords((prev) => ({ ...prev, [u.id]: pw }));
+      st.toast(`Новый пароль: ${pw}`);
+    } catch {
+      st.toast("Не удалось сменить пароль");
+    }
+  };
 
   // ========================================================================
   return (
@@ -1139,8 +1258,62 @@ export function MobileApp() {
             </div>
             <p className="m-lead">
               Звонок появляется после принятого вызова и виден только вам, пока
-              вы не отправите его в общий список.
+              вы не отправите его в общий список. Пропущенные звонки, по которым
+              никто не перезвонил за отведённое время, видны всем диспетчерам.
             </p>
+            {isDispatcher && unresolvedMissed.length > 0 && (
+              <div className="m-panel">
+                <div className="m-panel-title">
+                  Пропущенные — не перезвонили ({unresolvedMissed.length})
+                </div>
+                <div className="col gap8">
+                  {unresolvedMissed.map((c) => (
+                    <div
+                      className="m-card static"
+                      key={`m:${c.id || ""}:${c.localId || ""}:${c.incomingAt}`}
+                    >
+                      <div className="row between gap8">
+                        <span className="strong">
+                          {c.name || c.phone || "Без номера"}
+                        </span>
+                        <span className="small dim num">
+                          {fmtDateYearShort(
+                            new Date(c.incomingAt).toISOString().slice(0, 10),
+                          )}{" "}
+                          {fmtTime(c.incomingAt)}
+                        </span>
+                      </div>
+                      <div className="small dim">
+                        {c.phone || "скрытый номер"}
+                        {c.userName ? ` · ${c.userName}` : ""}
+                      </div>
+                      <div className="row gap6 mt8 wrap">
+                        {c.phone && (
+                          <button
+                            className="btn primary sm"
+                            onClick={() => void dialPhone(c.phone)}
+                          >
+                            <Phone size={13} /> Позвонить
+                          </button>
+                        )}
+                        <button
+                          className="btn soft sm"
+                          onClick={() => void ackMissedCall(c)}
+                        >
+                          Перезвонил
+                        </button>
+                        <button
+                          className="btn ghost sm"
+                          onClick={() => void removeMissedCall(c)}
+                        >
+                          Удалить
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {callDrafts.length > 0 && (
               <button
                 className="btn primary block lg"
@@ -1920,6 +2093,17 @@ export function MobileApp() {
               {forceError && <div className="m-error">{forceError}</div>}
             </div>
 
+            {(isAdmin || isDispatcher) && (
+              <div className="m-panel">
+                <div className="m-panel-title">Пропущенные звонки</div>
+                <p className="m-lead">
+                  Если никто не перезвонил клиенту за это время, пропущенный
+                  звонок появится у всех диспетчеров. 0 — сразу.
+                </p>
+                <MissedCallbackEditor />
+              </div>
+            )}
+
             {isAdmin && (
               <div className="m-panel">
                 <div className="m-panel-title">Администрирование</div>
@@ -1952,7 +2136,18 @@ export function MobileApp() {
                               ? ` · ставка ${u.ratePerBottle} ₽`
                               : ""}
                             {u.login ? ` · ${u.login}` : ""}
+                            {u.id === "u-admin"
+                              ? " · главный администратор"
+                              : ""}
                           </div>
+                          {isAdmin && (
+                            <div className="small dim">
+                              пароль:{" "}
+                              <b style={{ userSelect: "text" }}>
+                                {passwords[u.id] || "— не сохранён"}
+                              </b>
+                            </div>
+                          )}
                         </div>
                         <span
                           className={`badge ${u.status === "approved" ? "done" : "warn"}`}
@@ -1966,6 +2161,20 @@ export function MobileApp() {
                           onClick={() => setSheet({ type: "staff", user: u })}
                         >
                           Изменить
+                        </button>
+                        <button
+                          className="btn sm outline"
+                          disabled={!u.login}
+                          onClick={() => void copyCreds(u)}
+                        >
+                          <Copy size={13} /> Вход
+                        </button>
+                        <button
+                          className="btn sm outline"
+                          disabled={!u.login}
+                          onClick={() => void generateForUser(u)}
+                        >
+                          <KeyRound size={13} /> Новый пароль
                         </button>
                         <button
                           className="btn sm outline"
@@ -2241,13 +2450,13 @@ export function MobileApp() {
                                     : ` · ${c.type || "звонок"}`}
                                 {c.userName ? ` · ${c.userName}` : ""}
                               </div>
-                              {unresolved && isLocalCall(c) && (
-                                <div className="row gap6 mt8">
+                              {unresolved && (
+                                <div className="row gap6 mt8 wrap">
                                   <button
                                     className="btn primary sm"
                                     onClick={() => void ackMissedCall(c)}
                                   >
-                                    Заказ принят
+                                    Перезвонил
                                   </button>
                                   <button
                                     className="btn ghost sm"
@@ -2298,6 +2507,8 @@ export function MobileApp() {
                 couriers={couriers}
                 users={users}
                 isAdmin={isAdmin}
+                passwords={passwords}
+                reloadPasswords={reloadPasswords}
               />
             )}
           </div>
@@ -3118,12 +3329,16 @@ function StaffFormSheet({
   couriers,
   users,
   isAdmin,
+  passwords,
+  reloadPasswords,
 }: {
   user?: User;
   onClose: () => void;
   couriers: User[];
   users: User[];
   isAdmin: boolean;
+  passwords?: Record<string, string>;
+  reloadPasswords?: () => Promise<void>;
 }) {
   const st = useStore();
   const me = st.me;
@@ -3216,6 +3431,7 @@ function StaffFormSheet({
         return;
       }
       st.toast(user ? "Сотрудник сохранён" : "Сотрудник создан");
+      if (reloadPasswords) await reloadPasswords();
       onClose();
     } catch (e: any) {
       setError(String(e?.message || e || "Не удалось сохранить"));
@@ -3280,15 +3496,29 @@ function StaffFormSheet({
                 </Field>
                 <Field
                   label={user ? "Новый пароль" : "Пароль"}
-                  hint={user ? "Пусто — без изменений" : "Не короче 4 символов"}
+                  hint={
+                    user
+                      ? `Текущий: ${passwords?.[user.id] || "не сохранён"} · пусто — без изменений`
+                      : "Не короче 4 символов"
+                  }
                 >
-                  <input
-                    className="input"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    autoComplete="new-password"
-                  />
+                  <div className="row gap6">
+                    <input
+                      className="input"
+                      style={{ flex: 1 }}
+                      type="text"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      autoComplete="off"
+                    />
+                    <button
+                      type="button"
+                      className="btn sm outline"
+                      onClick={() => setPassword(generatePassword())}
+                    >
+                      Сгенерировать
+                    </button>
+                  </div>
                 </Field>
               </>
             )}
@@ -3304,7 +3534,10 @@ function StaffFormSheet({
                         <input
                           type="checkbox"
                           checked={!!roles[r]}
-                          disabled={user?.id === me?.id && r === "admin"}
+                          disabled={
+                            (user?.id === me?.id || user?.id === "u-admin") &&
+                            r === "admin"
+                          }
                           onChange={(e) =>
                             setRoles({ ...roles, [r]: e.target.checked })
                           }
@@ -3407,6 +3640,60 @@ function GeoKeyEditor() {
         disabled={value.trim() === saved && !!saved}
       >
         Сохранить ключ
+      </button>
+    </div>
+  );
+}
+
+// ==========================================================================
+// Настройка времени передачи пропущенных звонков всем диспетчерам
+// ==========================================================================
+function MissedCallbackEditor() {
+  const st = useStore();
+  const settings = (st.snap as Snapshot).settings || {};
+  const current = settings.missed_callback_min || "10";
+  const [value, setValue] = useState(current);
+  const [saved, setSaved] = useState(current);
+  useEffect(() => {
+    setValue(settings.missed_callback_min || "10");
+    setSaved(settings.missed_callback_min || "10");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.missed_callback_min]);
+  const save = async () => {
+    const n = Math.max(
+      0,
+      Math.min(2880, Math.round(Number(value.replace(",", ".")) || 0)),
+    );
+    const state = await st.mutate("setting", {
+      key: "missed_callback_min",
+      value: String(n),
+      updatedAt: Date.now(),
+    });
+    if (state?.lastError) st.toast(state.lastError);
+    else {
+      setValue(String(n));
+      setSaved(String(n));
+      st.toast("Время сохранено");
+    }
+  };
+  return (
+    <div className="col gap8 mt8">
+      <Field label="Передавать другим диспетчерам через, мин">
+        <input
+          className="input"
+          type="number"
+          min={0}
+          max={2880}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </Field>
+      <button
+        className="btn primary sm"
+        onClick={() => void save()}
+        disabled={value.trim() === saved}
+      >
+        Сохранить время
       </button>
     </div>
   );

@@ -235,6 +235,12 @@ async fn dispatch(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Val
             None => rs_error(),
         },
         "refresh_calls_native" => c.state(),
+        "ack_call" => {
+            let id = arg_str(&args, 0);
+            let action = arg_str(&args, 1);
+            c.ack_shared_call(&id, &action).await
+        }
+        "get_user_passwords" => c.get_user_passwords().await,
         "check_update" => {
             #[cfg(not(target_os = "android"))]
             {

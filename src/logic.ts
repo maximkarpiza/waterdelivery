@@ -673,3 +673,14 @@ export function monthStart(iso: string): string {
 export function distributorDoc(settings: Record<string, string>): string {
   return JSON.stringify(settings || {});
 }
+
+export function generatePassword(len = 8): string {
+  const chars = "abcdefghjkmnpqrstuvwxyz23456789";
+  const arr = new Uint32Array(len);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    crypto.getRandomValues(arr);
+  } else {
+    for (let i = 0; i < len; i++) arr[i] = Math.floor(Math.random() * 1e9);
+  }
+  return Array.from(arr, (x) => chars[x % chars.length]).join("");
+}

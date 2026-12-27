@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Copy,
   KeyRound,
   Pencil,
   Plus,
@@ -9,7 +10,7 @@ import {
   UserX,
 } from "lucide-react";
 import type { Role, Snapshot, User } from "../api";
-import { money, plural } from "../logic";
+import { generatePassword, money, plural } from "../logic";
 import { useStore } from "../store";
 import { Alert, Field, Modal, Select, WaitDots } from "../ui";
 
@@ -58,17 +59,62 @@ export function StaffPage() {
   );
   const staff = useMemo(
     () =>
-      users
-        .filter((u) => u.id !== "u-admin")
-        .slice()
-        .sort((a, b) =>
-          String(a.name || "").localeCompare(String(b.name || ""), "ru"),
-        ),
+      users.slice().sort((a, b) => {
+        if (a.id === "u-admin") return -1;
+        if (b.id === "u-admin") return 1;
+        return String(a.name || "").localeCompare(String(b.name || ""), "ru");
+      }),
     [users],
   );
   const couriers = users.filter((u) => (u.roles || []).includes("courier"));
   const [form, setForm] = useState<StaffForm | null>(null);
   const [busy, setBusy] = useState(false);
+  const [passwords, setPasswords] = useState<Record<string, string>>({});
+
+  const reloadPasswords = useCallback(async () => {
+    if (!st.isAdmin) return;
+    try {
+      const res = await st.call<any>("get_user_passwords");
+      if (res?.ok) setPasswords(res.passwords || {});
+    } catch {
+      /* пароли недоступны без сети */
+    }
+  }, [st]);
+
+  useEffect(() => {
+    void reloadPasswords();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snap.users, st.isAdmin]);
+
+  const copyCreds = async (u: User) => {
+    const pw = passwords[u.id] || "";
+    const text = `WaterDelivery\nЛогин: ${u.login || ""}${pw ? `\nПароль: ${pw}` : ""}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      st.toast(
+        pw
+          ? "Логин и пароль скопированы"
+          : "Логин скопирован (пароль не сохранён)",
+      );
+    } catch {
+      st.toast("Не удалось скопировать");
+    }
+  };
+
+  const generateFor = async (u: User) => {
+    const pw = generatePassword();
+    const state = await st.mutate("user", {
+      id: u.id,
+      password: pw,
+      updatedAt: Date.now(),
+    });
+    if (state?.lastError) {
+      st.toast(state.lastError);
+      return;
+    }
+    setPasswords((prev) => ({ ...prev, [u.id]: pw }));
+    st.toast(`Новый пароль: ${pw}`);
+  };
 
   const openNew = () => setForm(emptyForm());
   const openEdit = (u: User) => {
@@ -157,6 +203,7 @@ export function StaffPage() {
         return;
       }
       st.toast(form.id ? "Сотрудник сохранён" : "Сотрудник создан");
+      await reloadPasswords();
       setForm(null);
     } catch (e: any) {
       st.toast(String(e?.message || e || "Не удалось сохранить"));
@@ -246,8 +293,9 @@ export function StaffPage() {
       <div className="alert">
         <ShieldCheck size={16} style={{ flex: "none", marginTop: 1 }} />
         <span>
-          Все сотрудники входят по логину и паролю. Пароли хранятся только как
-          bcrypt-хеши, токены — как SHA-256 хеши. «Сбросить доступ» обнуляет
+          Все сотрудники входят по логину и паролю. Администратор видит логины и
+          пароли сотрудников в этом разделе (новые пароли сохраняются для
+          показа; при входе проверяется bcrypt-хеш). «Сбросить доступ» обнуляет
           токены сотрудника, чтобы он заново вошёл на всех устройствах.
         </span>
       </div>
@@ -279,10 +327,19 @@ export function StaffPage() {
                   </div>
                   <div className="small dim">
                     {u.login ? `логин: ${u.login}` : "без логина"}
+                    {u.id === "u-admin" ? " · главный администратор" : ""}
                     {u.status
                       ? ` · ${u.status === "approved" ? "активен" : u.status}`
                       : ""}
                   </div>
+                  {st.isAdmin && (
+                    <div className="small dim" style={{ marginTop: 2 }}>
+                      пароль:{" "}
+                      <b style={{ userSelect: "text" }}>
+                        {passwords[u.id] || "— не сохранён"}
+                      </b>
+                    </div>
+                  )}
                 </div>
                 <span
                   className={`badge ${u.status === "approved" ? "done" : "warn"}`}
@@ -327,6 +384,20 @@ export function StaffPage() {
                 </button>
                 {st.isAdmin && (
                   <>
+                    <button
+                      className="btn sm outline"
+                      onClick={() => void copyCreds(u)}
+                      disabled={!u.login}
+                    >
+                      <Copy size={13} /> Копировать вход
+                    </button>
+                    <button
+                      className="btn sm outline"
+                      onClick={() => void generateFor(u)}
+                      disabled={!u.login}
+                    >
+                      <KeyRound size={13} /> Новый пароль
+                    </button>
                     <button
                       className="btn sm outline"
                       onClick={() => void toggleAdmin(u)}
@@ -439,22 +510,34 @@ export function StaffPage() {
                     label={form.id ? "Новый пароль" : "Пароль"}
                     hint={
                       form.id
-                        ? "Пусто — оставить прежний пароль"
+                        ? `Текущий: ${passwords[form.id] || "не сохранён"} · пусто — оставить прежний`
                         : "Не короче 4 символов"
                     }
                   >
-                    <input
-                      className="input"
-                      type="password"
-                      value={form.password}
-                      onChange={(e) =>
-                        setForm({ ...form, password: e.target.value })
-                      }
-                      autoComplete="new-password"
-                      placeholder={
-                        form.id ? "Без изменений" : "Минимум 4 символа"
-                      }
-                    />
+                    <div className="row gap6">
+                      <input
+                        className="input"
+                        style={{ flex: 1 }}
+                        type="text"
+                        value={form.password}
+                        onChange={(e) =>
+                          setForm({ ...form, password: e.target.value })
+                        }
+                        autoComplete="off"
+                        placeholder={
+                          form.id ? "Без изменений" : "Минимум 4 символа"
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="btn sm outline"
+                        onClick={() =>
+                          setForm({ ...form, password: generatePassword() })
+                        }
+                      >
+                        Сгенерировать
+                      </button>
+                    </div>
                   </Field>
                 </>
               )}
@@ -469,7 +552,10 @@ export function StaffPage() {
                         <input
                           type="checkbox"
                           checked={!!form.roles[r]}
-                          disabled={form.id === me?.id && r === "admin"}
+                          disabled={
+                            (form.id === me?.id || form.id === "u-admin") &&
+                            r === "admin"
+                          }
                           onChange={(e) =>
                             setForm({
                               ...form,

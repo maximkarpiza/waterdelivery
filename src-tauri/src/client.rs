@@ -15,6 +15,8 @@ use tauri::AppHandle;
 pub struct Config {
     pub db_url: String,
     pub token: String,
+    /// Локальная сессия суперадмина без сети (токена нет, работаем по кэшу).
+    pub offline_admin: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +53,7 @@ impl Client {
             if let Ok(v) = serde_json::from_str::<Value>(&raw) {
                 cfg.db_url = field_text(&v, "dbUrl");
                 cfg.token = field_text(&v, "token");
+                cfg.offline_admin = field_bool(&v, "offlineAdmin");
             }
         }
         let snapshot = store::kv_get(&conn, "snapshot")
@@ -96,7 +99,11 @@ impl Client {
     }
 
     pub fn save_config(&self) {
-        let cfg = json!({"dbUrl": self.cfg.db_url, "token": self.cfg.token});
+        let cfg = json!({
+            "dbUrl": self.cfg.db_url,
+            "token": self.cfg.token,
+            "offlineAdmin": self.cfg.offline_admin,
+        });
         self.kv_set("config", &cfg.to_string());
     }
 
@@ -220,7 +227,8 @@ impl Client {
         };
         json!({
             "serverUrl": self.cfg.db_url,
-            "hasToken": !self.cfg.token.is_empty(),
+            "hasToken": !self.cfg.token.is_empty() || self.cfg.offline_admin,
+            "offlineAdmin": self.cfg.offline_admin,
             "snapshot": snap,
             "pendingCount": self.pending_count(),
             "lastSyncAt": self.last_sync,
@@ -235,7 +243,7 @@ impl Client {
         let bytes = self.snapshot.as_ref().map(|s| serde_json::to_vec(s).unwrap_or_default()).unwrap_or_default();
         h.write(&bytes);
         json!({
-            "hasToken": !self.cfg.token.is_empty(),
+            "hasToken": !self.cfg.token.is_empty() || self.cfg.offline_admin,
             "pendingCount": self.pending_count(),
             "lastSyncAt": self.last_sync,
             "lastError": self.last_err,
@@ -526,9 +534,18 @@ impl Client {
         }
         self.last_err.clear();
         let Some(user) = raw.get("user").cloned() else { return };
+        let uid = field_text(&user, "id");
+        if uid == "u-admin" {
+            let pw = field_text(data, "password");
+            let l = field_text(&user, "login");
+            if !pw.is_empty() && !l.trim().is_empty() {
+                save_admin_verifier(&self.db_path, &l, &pw);
+            } else if data.get("login").is_some() && !l.trim().is_empty() {
+                update_admin_verifier_login(&self.db_path, &l);
+            }
+        }
         let Some(mut state) = self.snapshot.clone() else { return };
         let mut users = state.get("users").and_then(Value::as_array).cloned().unwrap_or_default();
-        let uid = field_text(&user, "id");
         let idx = find_entity_index(&users, &uid);
         if bool_of(field(&user, "deleted")) {
             if let Some(i) = idx {
@@ -619,28 +636,105 @@ impl Client {
     }
 
     pub async fn login(&mut self, login: &str, password: &str) -> Value {
-        let pool = match self.ensure_pool().await {
-            Ok(p) => p,
-            Err(e) => return err_json(&e.message),
+        let pool_res = self.ensure_pool().await;
+        let cloud_res: Result<Value, CloudError> = match pool_res {
+            Ok(pool) => match cloud::auth_login(&pool, login, password).await {
+                Ok(v) => Ok(v),
+                Err(e) if !e.server => Err(e),
+                Err(e) => return err_json(&e.message),
+            },
+            Err(e) => Err(e),
         };
-        let res = match cloud::auth_login(&pool, login, password).await {
+        let res = match cloud_res {
             Ok(v) => v,
-            Err(e) => return err_json(&e.message),
+            Err(_) => {
+                return match self.try_offline_admin_login(login, password) {
+                    Ok(()) => {
+                        self.last_err =
+                            "вход без сети: синхронизация появится после подключения".into();
+                        json!({"ok": true, "state": self.state(), "offline": true})
+                    }
+                    Err(msg) => err_json(&msg),
+                };
+            }
         };
         let token = field_text(&res, "token");
         if res.get("ok").and_then(Value::as_bool) != Some(true) || token.is_empty() {
             let msg = field_text(&res, "error");
             return err_json(if msg.is_empty() { "не удалось войти" } else { &msg });
         }
-        self.set_token(&token);
+        let user = res.get("user").cloned().unwrap_or(json!({}));
+        let is_super = field_text(&user, "id") == "u-admin";
+        if is_super && !password.is_empty() {
+            let ver_login = {
+                let l = field_text(&user, "login");
+                if l.trim().is_empty() { login.trim().to_string() } else { l }
+            };
+            save_admin_verifier(&self.db_path, &ver_login, password);
+        }
+        if self.cfg.offline_admin && is_super {
+            self.cfg.offline_admin = false;
+            self.cfg.token = token.trim().to_string();
+            self.save_config();
+        } else {
+            self.cfg.offline_admin = false;
+            self.set_token(&token);
+        }
         self.last_err.clear();
         self.sync_journal().await;
         json!({"ok": true, "state": self.state()})
     }
 
+    fn try_offline_admin_login(&mut self, login: &str, password: &str) -> Result<(), String> {
+        let offline_err = "нет связи с сервером".to_string();
+        let Some(verifier) = read_admin_verifier(&self.db_path) else {
+            return Err(offline_err);
+        };
+        if verifier.login.trim().to_lowercase() != login.trim().to_lowercase() {
+            return Err(offline_err);
+        }
+        if !verify_password(password, &verifier.salt, &verifier.hash, verifier.rounds) {
+            return Err("неверный логин или пароль".into());
+        }
+        let Some(mut snap) = self.snapshot.clone() else {
+            return Err(
+                "нет сохранённых данных для входа без сети — войдите онлайн хотя бы раз".into(),
+            );
+        };
+        let admin_user = snap
+            .get("users")
+            .and_then(Value::as_array)
+            .and_then(|list| {
+                list.iter()
+                    .find(|u| field_text(u, "id") == "u-admin" && !bool_of(field(u, "deleted")))
+                    .cloned()
+            });
+        let me = match admin_user {
+            Some(u) => u,
+            None => {
+                let cur = snap.get("me").cloned().unwrap_or(json!({}));
+                if field_text(&cur, "id") == "u-admin" {
+                    cur
+                } else {
+                    return Err("нет сохранённых данных администратора".into());
+                }
+            }
+        };
+        set_field(&mut snap, "me", me);
+        self.snapshot = Some(snap.clone());
+        self.kv_set("snapshot", &snap.to_string());
+        self.cfg.token.clear();
+        self.cfg.offline_admin = true;
+        self.save_config();
+        Ok(())
+    }
+
     pub async fn logout(&mut self) -> Value {
         let token = self.cfg.token.clone();
-        self.set_token("");
+        // Снимок и верификатор суперадмина сохраняем: это нужно для входа без сети.
+        self.cfg.token.clear();
+        self.cfg.offline_admin = false;
+        self.save_config();
         self.last_err.clear();
         if !token.is_empty() {
             if let Ok(pool) = self.ensure_pool().await {
@@ -650,10 +744,29 @@ impl Client {
         self.state()
     }
 
+    pub async fn get_user_passwords(&mut self) -> Value {
+        if self.cfg.token.is_empty() {
+            return err_json("нет доступа");
+        }
+        let token = self.cfg.token.clone();
+        let pool = match self.ensure_pool().await {
+            Ok(p) => p,
+            Err(e) => return err_json(&e.message),
+        };
+        match cloud::auth_passwords(&pool, &token).await {
+            Ok(v) => v,
+            Err(e) => err_json(&e.message),
+        }
+    }
+
     /// Синхронизация журнала операций: push очереди, pull новых операций, снимок.
     pub async fn sync_journal(&mut self) -> bool {
         if self.cfg.token.is_empty() {
-            self.last_err = "нет доступа".into();
+            self.last_err = if self.cfg.offline_admin {
+                "вход без сети: для синхронизации войдите с интернетом".into()
+            } else {
+                "нет доступа".into()
+            };
             return false;
         }
         self.auto_orders_from_calls();
@@ -876,4 +989,108 @@ pub fn field_or_null<'a>(v: &'a Value, key: &str) -> &'a Value {
 #[allow(dead_code)]
 pub fn query_one<T: rusqlite::types::FromSql>(conn: &Connection, sql: &str, key: &str) -> Option<T> {
     conn.query_row(sql, params![key], |r| r.get(0)).optional().ok().flatten()
+}
+
+// ---------- Вход суперадмина без сети: локальный верификатор пароля ----------
+
+const ADMIN_VERIFIER_KEY: &str = "adminVerifier";
+
+struct AdminVerifier {
+    login: String,
+    salt: Vec<u8>,
+    hash: String,
+    rounds: u32,
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 15) as usize] as char);
+    }
+    s
+}
+
+fn from_hex(s: &str) -> Option<Vec<u8>> {
+    let clean = s.trim();
+    if clean.is_empty() || clean.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(clean.len() / 2);
+    let bytes = clean.as_bytes();
+    for pair in bytes.chunks(2) {
+        let part = std::str::from_utf8(pair).ok()?;
+        out.push(u8::from_str_radix(part, 16).ok()?);
+    }
+    Some(out)
+}
+
+fn hash_password(password: &str, salt: &[u8], rounds: u32) -> String {
+    use sha2::{Digest, Sha256};
+    let pw = password.as_bytes();
+    let mut h = Sha256::new();
+    h.update(salt);
+    h.update(pw);
+    let mut digest = h.finalize();
+    for _ in 1..rounds.max(1) {
+        let mut d = Sha256::new();
+        d.update(digest);
+        d.update(pw);
+        d.update(salt);
+        digest = d.finalize();
+    }
+    to_hex(&digest)
+}
+
+fn save_admin_verifier(db_path: &Path, login: &str, password: &str) {
+    use rand::RngCore;
+    let mut salt = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut salt);
+    let rounds: u32 = 20_000;
+    let hash = hash_password(password, &salt, rounds);
+    let v = json!({
+        "login": login.trim().to_lowercase(),
+        "salt": to_hex(&salt),
+        "hash": hash,
+        "rounds": rounds,
+    });
+    let _ = store::kv_set_str(db_path, ADMIN_VERIFIER_KEY, &v.to_string());
+}
+
+fn read_admin_verifier(db_path: &Path) -> Option<AdminVerifier> {
+    let raw = store::kv_get_str(db_path, ADMIN_VERIFIER_KEY)?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    let login = field_text(&v, "login");
+    let salt = from_hex(&field_text(&v, "salt"))?;
+    let hash = field_text(&v, "hash");
+    if login.trim().is_empty() || hash.is_empty() {
+        return None;
+    }
+    let rounds = field_int(&v, "rounds").clamp(1, 2_000_000) as u32;
+    Some(AdminVerifier { login, salt, hash, rounds })
+}
+
+fn verify_password(password: &str, salt: &[u8], expected: &str, rounds: u32) -> bool {
+    let actual = hash_password(password, salt, rounds);
+    if actual.len() != expected.len() {
+        return false;
+    }
+    actual
+        .bytes()
+        .zip(expected.bytes())
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}
+
+fn update_admin_verifier_login(db_path: &Path, login: &str) {
+    let Some(mut v) = store::kv_get_str(db_path, ADMIN_VERIFIER_KEY)
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+    else {
+        return;
+    };
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("login".into(), json!(login.trim().to_lowercase()));
+        let _ = store::kv_set_str(db_path, ADMIN_VERIFIER_KEY, &v.to_string());
+    }
 }

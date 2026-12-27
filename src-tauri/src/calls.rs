@@ -101,7 +101,7 @@ pub fn read_calls_cache(db_path: &Path) -> Vec<Value> {
     let mut out = Vec::new();
     let Ok(conn) = store::open(db_path) else { return out };
     let Ok(mut stmt) = conn.prepare(
-        "SELECT id,user_id,user_name,phone,contact_name,call_type,incoming_at,duration_sec,processed,updated_at FROM calls_cache ORDER BY incoming_at DESC, id DESC",
+        "SELECT id,user_id,user_name,phone,contact_name,call_type,incoming_at,duration_sec,processed,updated_at,deleted FROM calls_cache ORDER BY incoming_at DESC, id DESC",
     ) else {
         return out;
     };
@@ -117,9 +117,29 @@ pub fn read_calls_cache(db_path: &Path) -> Vec<Value> {
             "durationSec": r.get::<_, i64>(7)?,
             "processed": r.get::<_, i64>(8)? != 0,
             "updatedAt": r.get::<_, i64>(9)?,
+            "deleted": r.get::<_, i64>(10)? != 0,
         }))
     }) else {
         return out;
+    };
+    rows.flatten().collect()
+}
+
+/// Входящие/исходящие события от Kotlin: таблица call_callbacks(phone, at) в call_records.db.
+fn read_call_callbacks(data_dir: &Path) -> Vec<(String, i64)> {
+    let Some(path) = calls_db_file(data_dir) else {
+        return Vec::new();
+    };
+    let Ok(conn) = Connection::open(&path) else { return Vec::new() };
+    let _ = conn.busy_timeout(Duration::from_secs(2));
+    if !table_has_column(&conn, "call_callbacks", "at") {
+        return Vec::new();
+    }
+    let Ok(mut stmt) = conn.prepare("SELECT phone, at FROM call_callbacks ORDER BY at DESC LIMIT 500") else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) else {
+        return Vec::new();
     };
     rows.flatten().collect()
 }
@@ -781,8 +801,19 @@ fn call_sync_sig(c: &LocalCall) -> String {
     )
 }
 
-fn call_shareable(c: &LocalCall) -> bool {
-    c.kind.trim() != "missed" || c.processed
+/// Через сколько миллисекунд необработанный пропущенный звонок становится
+/// виден всем диспетчерам (настройка `missed_callback_min`, по умолчанию 10 мин).
+fn missed_share_delay_ms(state: &Value) -> i64 {
+    let raw = field_text(field(state, "settings"), "missed_callback_min");
+    let mins = raw.trim().replace(',', ".").parse::<f64>().unwrap_or(10.0);
+    (mins.clamp(0.0, 48.0 * 60.0) * 60_000.0) as i64
+}
+
+fn call_shareable(c: &LocalCall, delay_ms: i64, now: i64) -> bool {
+    if c.kind.trim() != "missed" || c.processed {
+        return true;
+    }
+    now.saturating_sub(c.incoming_at) >= delay_ms
 }
 
 fn call_history_comment(c: &LocalCall) -> String {
@@ -934,8 +965,10 @@ impl Client {
         let mut changed: HashMap<String, CallSyncState> = HashMap::new();
         let mut pending_db: Vec<LocalCall> = Vec::new();
         let mut pending_hist: Vec<LocalCall> = Vec::new();
+        let now = now_ms();
+        let share_delay = missed_share_delay_ms(&self.current_state());
         for c in &calls {
-            if !call_shareable(c) {
+            if !call_shareable(c, share_delay, now) {
                 continue;
             }
             let st = changed.get(&c.id).or_else(|| states.get(&c.id)).cloned().unwrap_or_default();
@@ -949,7 +982,6 @@ impl Client {
         }
         pending_db.truncate(100);
         pending_hist.truncate(100);
-        let now = now_ms();
         if !pending_db.is_empty() {
             let payload: Vec<Value> = pending_db
                 .iter()
@@ -1027,11 +1059,17 @@ impl Client {
         if me_id.is_empty() {
             return;
         }
-        let now = now_ms();
-        if !force && now - self.kv_int("calls_shared_fetch_at") < 5 * 60 * 1000 {
+        let fetch_now = now_ms();
+        let force_fetch = force || fetch_now - self.kv_int("calls_shared_fetch_at") >= 5 * 60 * 1000;
+        if !force_fetch {
+            if !read_call_callbacks(&self.data_dir).is_empty() {
+                if let Ok(pool) = self.ensure_pool().await {
+                    self.resolve_shared_by_callbacks(&pool).await;
+                }
+            }
             return;
         }
-        self.kv_set_int("calls_shared_fetch_at", now);
+        self.kv_set_int("calls_shared_fetch_at", fetch_now);
         let last = self.kv_int("calls_shared_since");
         let pool = match self.ensure_pool().await {
             Ok(p) => p,
@@ -1052,8 +1090,9 @@ impl Client {
         if let Ok(conn) = self.conn() {
             for c in &calls {
                 let processed = if field_bool(c, "processed") { 1 } else { 0 };
+                let deleted = if field_bool(c, "deleted") { 1 } else { 0 };
                 let _ = conn.execute(
-                    "INSERT INTO calls_cache(id,user_id,user_name,phone,contact_name,call_type,incoming_at,duration_sec,processed,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id, user_name=excluded.user_name, phone=excluded.phone, contact_name=excluded.contact_name, call_type=excluded.call_type, incoming_at=excluded.incoming_at, duration_sec=excluded.duration_sec, processed=excluded.processed, updated_at=excluded.updated_at",
+                    "INSERT INTO calls_cache(id,user_id,user_name,phone,contact_name,call_type,incoming_at,duration_sec,processed,updated_at,deleted) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id, user_name=excluded.user_name, phone=excluded.phone, contact_name=excluded.contact_name, call_type=excluded.call_type, incoming_at=excluded.incoming_at, duration_sec=excluded.duration_sec, processed=excluded.processed, updated_at=excluded.updated_at, deleted=excluded.deleted",
                     params![
                         field_text(c, "id"),
                         field_text(c, "userId"),
@@ -1065,6 +1104,7 @@ impl Client {
                         field_int(c, "durationSec"),
                         processed,
                         field_int(c, "updatedAt"),
+                        deleted,
                     ],
                 );
                 let u = field_int(c, "updatedAt");
@@ -1076,5 +1116,104 @@ impl Client {
         if max_updated > last {
             self.kv_set_int("calls_shared_since", max_updated);
         }
+        self.resolve_shared_by_callbacks(&pool).await;
+    }
+
+    /// Если на этом телефоне был исходящий звонок (перезвон) на номер
+    /// «висящего» общего пропущенного — закрываем его в облаке, чтобы он
+    /// исчез у всех диспетчеров.
+    async fn resolve_shared_by_callbacks(&mut self, pool: &sqlx::postgres::PgPool) {
+        if self.cfg.token.is_empty() {
+            return;
+        }
+        let callbacks = read_call_callbacks(&self.data_dir);
+        if callbacks.is_empty() {
+            return;
+        }
+        let pending: Vec<(String, String, i64)> = {
+            let Ok(conn) = self.conn() else { return };
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT id, phone, incoming_at FROM calls_cache WHERE call_type = 'missed' AND processed = 0 AND deleted = 0",
+            ) else {
+                return;
+            };
+            let Ok(rows) = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+            }) else {
+                return;
+            };
+            rows.flatten().collect()
+        };
+        if pending.is_empty() {
+            return;
+        }
+        let token = self.cfg.token.clone();
+        for (id, phone, incoming_at) in pending {
+            let pk = phone_match_key(&phone);
+            if pk.is_empty() {
+                continue;
+            }
+            let called_back = callbacks
+                .iter()
+                .any(|(cb_phone, at)| phone_match_key(cb_phone) == pk && *at >= incoming_at);
+            if !called_back {
+                continue;
+            }
+            match cloud::calls_ack(pool, &token, &id, "resolved").await {
+                Ok(res) if res.get("ok").and_then(Value::as_bool) == Some(true) => {
+                    let now = now_ms();
+                    if let Ok(conn) = self.conn() {
+                        let _ = conn.execute(
+                            "UPDATE calls_cache SET processed = 1, updated_at = ?1 WHERE id = ?2",
+                            params![now, id],
+                        );
+                    }
+                }
+                _ => continue,
+            }
+        }
+    }
+
+    /// Ручное «Перезвонил» / «Удалить» для общего (облачного) звонка.
+    pub async fn ack_shared_call(&mut self, id: &str, action: &str) -> Value {
+        let id = id.trim();
+        let action = action.trim().to_lowercase();
+        if id.is_empty() {
+            return err_json("не указан звонок");
+        }
+        if action != "resolved" && action != "delete" {
+            return err_json("неизвестное действие");
+        }
+        if self.cfg.token.is_empty() {
+            return err_json("нет доступа");
+        }
+        let token = self.cfg.token.clone();
+        let pool = match self.ensure_pool().await {
+            Ok(p) => p,
+            Err(e) => return err_json(&e.message),
+        };
+        let res = match cloud::calls_ack(&pool, &token, id, &action).await {
+            Ok(v) => v,
+            Err(e) => return err_json(&e.message),
+        };
+        if res.get("ok").and_then(Value::as_bool) != Some(true) {
+            let msg = field_text(&res, "error");
+            return err_json(if msg.is_empty() { "не удалось обновить звонок" } else { &msg });
+        }
+        let now = now_ms();
+        if let Ok(conn) = self.conn() {
+            if action == "delete" {
+                let _ = conn.execute(
+                    "UPDATE calls_cache SET deleted = 1, updated_at = ?1 WHERE id = ?2",
+                    params![now, id],
+                );
+            } else {
+                let _ = conn.execute(
+                    "UPDATE calls_cache SET processed = 1, updated_at = ?1 WHERE id = ?2",
+                    params![now, id],
+                );
+            }
+        }
+        json!({"ok": true, "state": self.state()})
     }
 }

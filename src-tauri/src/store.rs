@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS call_drafts(id TEXT PRIMARY KEY, call_id INTEGER NOT 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_call_drafts_call ON call_drafts(phone, day) WHERE call_id > 0;
 CREATE TABLE IF NOT EXISTS geocode_cache(query TEXT PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL, label TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS synced_calls(id TEXT PRIMARY KEY, db_synced_at INTEGER NOT NULL DEFAULT 0, history_synced_at INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '', db_sig TEXT NOT NULL DEFAULT '', hist_sig TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS calls_cache(id TEXT PRIMARY KEY, user_id TEXT NOT NULL DEFAULT '', user_name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', contact_name TEXT NOT NULL DEFAULT '', call_type TEXT NOT NULL DEFAULT '', incoming_at INTEGER NOT NULL DEFAULT 0, duration_sec INTEGER NOT NULL DEFAULT 0, processed INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS calls_cache(id TEXT PRIMARY KEY, user_id TEXT NOT NULL DEFAULT '', user_name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', contact_name TEXT NOT NULL DEFAULT '', call_type TEXT NOT NULL DEFAULT '', incoming_at INTEGER NOT NULL DEFAULT 0, duration_sec INTEGER NOT NULL DEFAULT 0, processed INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS outbox_ops_created_idx ON outbox_ops(local_id);
 "#;
 
@@ -42,6 +42,10 @@ pub fn init_db(path: &Path) -> Result<(), String> {
     );
     let _ = conn.execute(
         "ALTER TABLE call_drafts ADD COLUMN edited INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE calls_cache ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0",
         [],
     );
     Ok(())

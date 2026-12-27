@@ -4679,7 +4679,7 @@ dependencies = [
 
 [[package]]
 name = "waterdelivery"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "chrono",
  "fnv",
@@ -4690,6 +4690,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "tauri",
  "tauri-build",

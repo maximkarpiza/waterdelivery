@@ -124,6 +124,7 @@ export interface Shift {
 
 export interface CallItem {
   id?: string;
+  sharedId?: string;
   userId?: string;
   userName?: string;
   phone: string;
@@ -134,6 +135,9 @@ export interface CallItem {
   processed?: boolean;
   updatedAt?: number;
   localId?: number | null;
+  deleted?: boolean;
+  resolvedBy?: string;
+  resolvedAt?: number;
 }
 
 export interface Snapshot {
@@ -155,6 +159,7 @@ export interface Snapshot {
 export interface AppState {
   serverUrl: string;
   hasToken: boolean;
+  offlineAdmin?: boolean;
   snapshot: Snapshot | null;
   pendingCount: number;
   lastSyncAt: number;
