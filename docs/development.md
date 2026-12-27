@@ -7,7 +7,7 @@
 | Rust              | 1.98.0 (`x86_64-pc-windows-msvc`, `aarch64-linux-android`, `x86_64-linux-android`, `armv7-linux-androideabi`, `i686-linux-android`) |
 | Tauri CLI         | 2.11.4 (`cargo tauri`), tauri crate 2.13.1                                                                                          |
 | Node / npm        | 24.19 / npm 11                                                                                                                      |
-| JDK               | 21 (`C:\Program Files\Microsoft\jdk-21.0.82.101-hotspot`)                                                                           |
+| JDK               | 21 (`C:\Program Files\Microsoft\jdk-21.0.92.101-hotspot`)                                                                           |
 | Android SDK / NDK | `C:\Android\sdk`, NDK `27.0.12077973`, платформы 36                                                                                 |
 | WebView2          | установлен (Windows)                                                                                                                |
 | NSIS              | кэш Tauri (`%LOCALAPPDATA%\tauri\NSIS`)                                                                                             |
@@ -44,10 +44,10 @@ npm run tauri dev
 # релизная сборка (frontend + Rust release + NSIS-установщик)
 npm run tauri build
 # результат: target/release/WaterDelivery.exe и
-#           target/release/bundle/nsis/WaterDelivery_1.0.8_x64-setup.exe
+#           target/release/bundle/nsis/WaterDelivery_1.0.9_x64-setup.exe
 ```
 
-Установщик NSIS ставится для текущего пользователя; данные приложения лежат в `%APPDATA%\ru.ordercontrol.waterdelivery` и переживают переустановку/обновление. Тихая установка: `WaterDelivery_1.0.8_x64-setup.exe /S`.
+Установщик NSIS ставится для текущего пользователя; данные приложения лежат в `%APPDATA%\ru.ordercontrol.waterdelivery` и переживают переустановку/обновление. Тихая установка: `WaterDelivery_1.0.9_x64-setup.exe /S`.
 
 Проверки Rust:
 
@@ -74,7 +74,7 @@ $env:ANDROID_HOME = "C:\Android\sdk"
 $env:NDK_HOME = "C:\Android\sdk\ndk\27.0.12077973"
 cargo tauri android build --debug --apk --target aarch64 --target x86_64
 # APK: src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk (~74-77 МБ)
-# в проекте: bin/WaterDelivery-1.0.8.apk
+# в проекте: bin/WaterDelivery-1.0.9.apk
 ```
 
 Профили Cargo задаются только в корневом `Cargo.toml` воркспейса (`[profile.dev] strip = "debuginfo"`, `[profile.release] opt-level = "s", strip = true`) — иначе `.so` содержат отладочные символы (~224 МБ каждая) и APK раздувается до ~700 МБ. Если APK после переупаковки остался аномально большим, удалите `src-tauri/gen/android/app/build/outputs/apk` и `.../intermediates/apk` и пересоберите (Gradle иногда оставляет «хвост» старого файла).
@@ -82,7 +82,7 @@ cargo tauri android build --debug --apk --target aarch64 --target x86_64
 Установка на устройство/эмулятор:
 
 ```powershell
-adb install -r bin\WaterDelivery-1.0.8.apk
+adb install -r bin\WaterDelivery-1.0.9.apk
 adb shell am start -n ru.ordercontrol.waterdelivery/.MainActivity
 adb logcat -s RustStdoutStderr:V Tauri:V AndroidRuntime:E
 ```
@@ -90,7 +90,7 @@ adb logcat -s RustStdoutStderr:V Tauri:V AndroidRuntime:E
 Отладка WebView: `chrome://inspect` (WebView отлаживаемый в debug-сборке). Проверка `.so` и JNI-символа:
 
 ```powershell
-unzip -l bin\WaterDelivery-1.0.8.apk | Select-String "libwaterdelivery_lib.so"
+unzip -l bin\WaterDelivery-1.0.9.apk | Select-String "libwaterdelivery_lib.so"
 ```
 
 Требования к нативу:
@@ -110,7 +110,7 @@ unzip -l bin\WaterDelivery-1.0.8.apk | Select-String "libwaterdelivery_lib.so"
   ```
 - Выпуск обновления (после изменения кода поднять версию в `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, затем `npm run tauri build` и сборка APK):
   ```powershell
-  pwsh -File scripts\publish-release.ps1 -Version 1.0.8
+  pwsh -File scripts\publish-release.ps1 -Version 1.0.9
   ```
   Скрипт создаёт GitHub Release `v<версия>` с ассетами `bin\WaterDelivery-Setup-<версия>.exe` и `bin\WaterDelivery-<версия>.apk`.
 - Windows: `WaterDelivery-Setup-<версия>.exe` — его ищет `src-tauri/src/update.rs` (и fallback по `*.exe` с `waterdelivery`/`setup`); скачивание с Range-докачкой в `%TEMP%\WaterDelivery-Setup-<версия>.exe`, установка `/S`.

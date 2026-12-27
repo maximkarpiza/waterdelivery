@@ -49,6 +49,7 @@ import {
   weekdayLabel,
   workday,
 } from "../logic";
+import { DateRangeCalendar } from "./DateRangeCalendar";
 import { useStore } from "../store";
 import {
   Alert,
@@ -117,13 +118,65 @@ export function OrdersBoard() {
     [couriers],
   );
   const today = todayStr();
+  const todayWorkday = useMemo(
+    () => workday(today, holidays),
+    [today, holidays],
+  );
 
   const [activeDate, setActiveDate] = useState<string>(() =>
     workday(today, holidays),
   );
-  const [stripBase, setStripBase] = useState<string>(() =>
-    workday(today, holidays),
-  );
+  const [customDates, setCustomDates] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(
+        localStorage.getItem("wd-order-custom-dates") || "[]",
+      );
+      return Array.isArray(raw)
+        ? raw.filter(
+            (x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x),
+          )
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "wd-order-custom-dates",
+        JSON.stringify(customDates),
+      );
+    } catch {
+      /* ignore */
+    }
+  }, [customDates]);
+  const [stripWidth, setStripWidth] = useState(1200);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const apply = (w: number) => {
+      if (w > 0) setStripWidth(w);
+    };
+    apply(el.clientWidth);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      apply(entries[0]?.contentRect.width || 0);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const [calOpen, setCalOpen] = useState(false);
+  useEffect(() => {
+    if (!calOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement | null)?.closest(".daystrip-wrap")) {
+        setCalOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [calOpen]);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const lastSelectedRef = useRef<string | null>(null);
@@ -142,22 +195,50 @@ export function OrdersBoard() {
   const boardRef = useRef<HTMLDivElement | null>(null);
 
   const stripDates = useMemo(() => {
-    const set = new Set<string>();
-    for (let i = 0; i <= 10; i++) {
-      const d = addDays(stripBase, i);
-      const wd = workday(d, holidays);
-      set.add(wd);
+    const custom = Array.from(
+      new Set(customDates.map((d) => workday(d, holidays))),
+    ).sort();
+    const seen = new Set<string>(custom);
+    const dates: string[] = [...custom];
+    const MIN_CHIP = 82;
+    const GAP = 6;
+    const PICK_W = 50;
+    const fit = Math.max(
+      2,
+      Math.floor((stripWidth - PICK_W + GAP) / (MIN_CHIP + GAP)),
+    );
+    const needBase = Math.max(1, fit - dates.length);
+    let added = 0;
+    for (let i = 0; i < 800 && added < needBase; i++) {
+      const wd = workday(addDays(todayWorkday, i), holidays);
+      if (seen.has(wd)) continue;
+      seen.add(wd);
+      dates.push(wd);
+      added++;
     }
-    set.add(workday(activeDate, holidays));
-    return Array.from(set).sort();
-  }, [stripBase, holidays, activeDate]);
+    return dates;
+  }, [customDates, holidays, stripWidth, todayWorkday]);
 
   const selectDate = (d: string) => {
     const wd = workday(d, holidays);
     setActiveDate(wd);
     setSelected(new Set());
-    const list = Array.from({ length: 11 }, (_, i) => addDays(stripBase, i));
-    if (!list.includes(wd)) setStripBase(wd);
+  };
+
+  const removeCustomDate = (d: string) => {
+    if (d >= today) return; // текущую и будущие даты закрыть нельзя
+    setCustomDates((prev) => prev.filter((x) => x !== d));
+    if (activeDate === d) setActiveDate(todayWorkday);
+    setSelected(new Set());
+  };
+
+  const applyDateRange = (dates: string[], first: string) => {
+    setCustomDates((prev) => Array.from(new Set([...prev, ...dates])).sort());
+    if (first) {
+      setActiveDate(workday(first, holidays));
+      setSelected(new Set());
+    }
+    setCalOpen(false);
   };
 
   const dayOrders = useMemo(
@@ -826,7 +907,7 @@ export function OrdersBoard() {
     setSelected(new Set());
   }, [activeDate]);
 
-  const todayWorkday = workday(today, holidays);
+  // todayWorkday объявлен выше
 
   return (
     <div className="board">
@@ -862,37 +943,68 @@ export function OrdersBoard() {
         </button>
       </div>
 
-      <div className="daystrip">
-        {stripDates.map((d) => {
-          const cnt = allOrders.filter(
-            (o) =>
-              o.deliveryDate === d &&
-              o.status !== "cancelled" &&
-              o.status !== "delivered",
-          ).length;
-          return (
-            <button
-              key={d}
-              className={`date-chip ${d === activeDate ? "on" : ""} ${d === todayWorkday ? "today" : ""}`}
-              onClick={() => selectDate(d)}
-              title={`${fmtDateRu(d)} · ${weekdayLabel(d)}`}
-            >
-              <span className="d">{fmtShort(d)}</span>
-              <span className="w">
-                {weekdayLabel(d)}
-                {cnt ? ` · ${cnt}` : ""}
-              </span>
-            </button>
-          );
-        })}
-        <label className="date-chip pick" title="Выбрать дату в календаре">
-          <CalendarDays size={17} />
-          <input
-            type="date"
-            value={activeDate}
-            onChange={(e) => e.target.value && selectDate(e.target.value)}
+      <div className="daystrip-wrap" ref={stripRef}>
+        <div className="daystrip">
+          {stripDates.map((d) => {
+            const cnt = allOrders.filter(
+              (o) =>
+                o.deliveryDate === d &&
+                o.status !== "cancelled" &&
+                o.status !== "delivered",
+            ).length;
+            const removable = d < today;
+            const chip = (
+              <button
+                key={d}
+                className={`date-chip date ${d === activeDate ? "on" : ""} ${d === todayWorkday ? "today" : ""}`}
+                onClick={() => selectDate(d)}
+                title={`${fmtDateRu(d)} · ${weekdayLabel(d)}`}
+              >
+                <span className="d">{fmtShort(d)}</span>
+                <span className="w">
+                  {weekdayLabel(d)}
+                  {cnt ? ` · ${cnt}` : ""}
+                </span>
+              </button>
+            );
+            return removable ? (
+              <div className="date-chip-wrap" key={d}>
+                {chip}
+                <button
+                  type="button"
+                  className="date-x"
+                  title="Убрать дату"
+                  aria-label={`Убрать дату ${fmtDateRu(d)}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeCustomDate(d);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ) : (
+              chip
+            );
+          })}
+          <button
+            type="button"
+            className={`date-chip pick ${calOpen ? "on" : ""}`}
+            title="Выбрать дату или диапазон в календаре"
+            onClick={() => setCalOpen((v) => !v)}
+          >
+            <CalendarDays size={17} />
+          </button>
+        </div>
+        {calOpen && (
+          <DateRangeCalendar
+            activeDate={activeDate}
+            today={today}
+            holidays={holidays}
+            onApply={applyDateRange}
+            onClose={() => setCalOpen(false)}
           />
-        </label>
+        )}
       </div>
 
       <div className="board-wrap">
