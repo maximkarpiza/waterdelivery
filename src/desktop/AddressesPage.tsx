@@ -329,7 +329,18 @@ export function AddressesPage() {
             <span className="strong">Адреса</span>
             <span className="small dim">{filtered.length}</span>
           </div>
-          <div className="list" style={{ flex: 1 }}>
+          <div
+            className="list"
+            style={{ flex: 1 }}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollTop + el.clientHeight >= el.scrollHeight - 200) {
+                setListLimit((n) =>
+                  n < filtered.length ? Math.min(filtered.length, n + 150) : n,
+                );
+              }
+            }}
+          >
             {filtered.length === 0 && (
               <Empty
                 icon={<MapPin size={20} />}
@@ -371,13 +382,11 @@ export function AddressesPage() {
               );
             })}
             {filtered.length > listLimit && (
-              <div style={{ padding: "8px 12px" }}>
-                <button
-                  className="btn outline sm block"
-                  onClick={() => setListLimit((n) => n + 300)}
-                >
-                  Показать ещё (осталось {filtered.length - listLimit})
-                </button>
+              <div
+                className="small dim"
+                style={{ padding: "10px 12px", textAlign: "center" }}
+              >
+                Загружаю ещё…
               </div>
             )}
           </div>
