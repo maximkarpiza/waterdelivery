@@ -28,9 +28,21 @@ Get-ChildItem $pkg -Recurse -Filter *.kt | ForEach-Object {
 $res = Join-Path $TaMain "res"
 New-Item -ItemType Directory -Force -Path (Join-Path $res "raw") | Out-Null
 Copy-Item (Join-Path $GoMain "res\raw\water_notify.ogg") (Join-Path $res "raw\water_notify.ogg") -Force
-Get-ChildItem (Join-Path $GoMain "res\drawable") -Filter *.xml | Where-Object { $_.Name -ne "ic_launcher_bg.xml" } | ForEach-Object {
+Get-ChildItem (Join-Path $GoMain "res\drawable") -Filter *.xml | ForEach-Object {
     Copy-Item $_.FullName (Join-Path $res "drawable\$($_.Name)") -Force
 }
+# Фирменные иконки приложения (W-волна на петрольном градиенте): adaptive + legacy PNG
+foreach ($d in "mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi") {
+    foreach ($n in "ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png") {
+        Copy-Item (Join-Path $GoMain "res\mipmap-$d\$n") (Join-Path $res "mipmap-$d\$n") -Force
+    }
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $res "mipmap-anydpi-v26") | Out-Null
+Copy-Item (Join-Path $GoMain "res\mipmap-anydpi-v26\ic_launcher.xml") (Join-Path $res "mipmap-anydpi-v26\ic_launcher.xml") -Force
+Copy-Item (Join-Path $GoMain "res\mipmap-anydpi-v26\ic_launcher_round.xml") (Join-Path $res "mipmap-anydpi-v26\ic_launcher_round.xml") -Force
+# Убрать шаблонные иконки Tauri, чтобы не путались с фирменными
+Remove-Item (Join-Path $res "drawable\ic_launcher_background.xml") -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $res "drawable-v24\ic_launcher_foreground.xml") -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $GoMain "res\layout\widget_orders.xml") (Join-Path $res "layout\widget_orders.xml") -Force
 Copy-Item (Join-Path $GoMain "res\layout\widget_unprocessed.xml") (Join-Path $res "layout\widget_unprocessed.xml") -Force
 Copy-Item (Join-Path $GoMain "res\xml\orders_widget_info.xml") (Join-Path $res "xml\orders_widget_info.xml") -Force

@@ -59,6 +59,11 @@
 - **APK для пользователя**: финальный облегчённый APK (73,5 МБ, `bin/WaterDelivery-1.0.0.apk`, SHA-256 `D7FCC475494671D3F46A37BF2F430FCEA27EA6DB60611EAE0BDE0D685CE5CAAE`) отправлен в «Избранное» Telegram Desktop.
 - **GitHub**: Go-версия удалена из репозитория `maximkarpiza/waterdelivery` (ветка `main` заменена новой историей, старые теги и релизы удалены); опубликован релиз `v1.0.0` с `WaterDelivery-Setup-1.0.0.exe` и `WaterDelivery-1.0.0.apk` — через него работают автообновления Windows и Android.
 
+## 1.0.1 (27.12.2026)
+
+- В APK 1.0.0 попали шаблонные иконки Tauri (в `gen/android/.../res` не были скопированы фирменные иконки из Go-версии). В 1.0.1 возвращены фирменные иконки: adaptive `mipmap-anydpi-v26/ic_launcher*.xml` + `drawable/ic_launcher_bg.xml` (петрольный градиент) + `ic_launcher*.png` во всех плотностях; шаблонные `drawable/ic_launcher_background.xml` и `drawable-v24/ic_launcher_foreground.xml` удалены.
+- `scripts/sync-android.ps1` теперь копирует иконки при синхронизации из Go-версии. `versionCode` 1000001, подпись прежняя (Android Debug).
+
 ## Осознанные отличия от Go v0.2.81
 
 - Визуальный язык полностью новый (см. `design.md`); название в интерфейсе — «Водовоз», процесс/установщик и `applicationId` — прежние (`WaterDelivery`, `ru.ordercontrol.waterdelivery`).

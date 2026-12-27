@@ -44,10 +44,10 @@ npm run tauri dev
 # релизная сборка (frontend + Rust release + NSIS-установщик)
 npm run tauri build
 # результат: target/release/WaterDelivery.exe и
-#           target/release/bundle/nsis/WaterDelivery_1.0.0_x64-setup.exe
+#           target/release/bundle/nsis/WaterDelivery_1.0.1_x64-setup.exe
 ```
 
-Установщик NSIS ставится для текущего пользователя; данные приложения лежат в `%APPDATA%\ru.ordercontrol.waterdelivery` и переживают переустановку/обновление. Тихая установка: `WaterDelivery_1.0.0_x64-setup.exe /S`.
+Установщик NSIS ставится для текущего пользователя; данные приложения лежат в `%APPDATA%\ru.ordercontrol.waterdelivery` и переживают переустановку/обновление. Тихая установка: `WaterDelivery_1.0.1_x64-setup.exe /S`.
 
 Проверки Rust:
 
@@ -65,7 +65,7 @@ cargo tauri android init --ci
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\sync-android.ps1   # Kotlin-натив и ресурсы из Go-версии
 ```
 
-После `sync-android.ps1` в проекте уже лежат: `MainActivity.kt` (TauriActivity + NativeLifecycle), `WaterNativePlugin.kt`, каталоги `native/`, `sync/`, `update/`, `widget/`, ресурсы виджетов/уведомлений; манифест и `app/build.gradle.kts` (minSdk 26, WorkManager, core-ktx) настроены. Если `gen/android` пересоздаётся, повторите `sync-android.ps1` и заново примените правки манифеста/Gradle/MainActivity (см. `docs/client.md`).
+После `sync-android.ps1` в проекте уже лежат: `MainActivity.kt` (TauriActivity + NativeLifecycle), `WaterNativePlugin.kt`, каталоги `native/`, `sync/`, `update/`, `widget/`, ресурсы виджетов/уведомлений и фирменные иконки приложения из Go-версии (`mipmap-*/ic_launcher*.png`, адаптивная `mipmap-anydpi-v26/ic_launcher*.xml`, градиентный фон `drawable/ic_launcher_bg.xml`; шаблонные иконки Tauri удаляются); манифест и `app/build.gradle.kts` (minSdk 26, WorkManager, core-ktx) настроены. Если `gen/android` пересоздаётся, повторите `sync-android.ps1` и заново примените правки манифеста/Gradle/MainActivity (см. `docs/client.md`).
 
 Сборка универсального debug APK (arm64-v8a + x86_64, подпись debug-ключом — совместима с установленной Go-версией и её обновлениями):
 
@@ -74,7 +74,7 @@ $env:ANDROID_HOME = "C:\Android\sdk"
 $env:NDK_HOME = "C:\Android\sdk\ndk\27.0.12077973"
 cargo tauri android build --debug --apk --target aarch64 --target x86_64
 # APK: src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk (~74-77 МБ)
-# в проекте: bin/WaterDelivery-1.0.0.apk
+# в проекте: bin/WaterDelivery-1.0.1.apk
 ```
 
 Профили Cargo задаются только в корневом `Cargo.toml` воркспейса (`[profile.dev] strip = "debuginfo"`, `[profile.release] opt-level = "s", strip = true`) — иначе `.so` содержат отладочные символы (~224 МБ каждая) и APK раздувается до ~700 МБ. Если APK после переупаковки остался аномально большим, удалите `src-tauri/gen/android/app/build/outputs/apk` и `.../intermediates/apk` и пересоберите (Gradle иногда оставляет «хвост» старого файла).
@@ -82,7 +82,7 @@ cargo tauri android build --debug --apk --target aarch64 --target x86_64
 Установка на устройство/эмулятор:
 
 ```powershell
-adb install -r bin\WaterDelivery-1.0.0.apk
+adb install -r bin\WaterDelivery-1.0.1.apk
 adb shell am start -n ru.ordercontrol.waterdelivery/.MainActivity
 adb logcat -s RustStdoutStderr:V Tauri:V AndroidRuntime:E
 ```
@@ -90,7 +90,7 @@ adb logcat -s RustStdoutStderr:V Tauri:V AndroidRuntime:E
 Отладка WebView: `chrome://inspect` (WebView отлаживаемый в debug-сборке). Проверка `.so` и JNI-символа:
 
 ```powershell
-unzip -l bin\WaterDelivery-1.0.0.apk | Select-String "libwaterdelivery_lib.so"
+unzip -l bin\WaterDelivery-1.0.1.apk | Select-String "libwaterdelivery_lib.so"
 ```
 
 Требования к нативу:
