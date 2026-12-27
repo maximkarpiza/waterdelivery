@@ -126,11 +126,24 @@ export function AddressesPage() {
     }
     setBusy(true);
     try {
+      const now = Date.now();
+      const aliasList = splitList(String(form.aliases || "")).filter(
+        (x) => normAddr(x) !== normAddr(canonical),
+      );
+      const oldCanon = String(selected?.canonical || "").trim();
+      const renamed =
+        !!selected && !!oldCanon && normAddr(oldCanon) !== normAddr(canonical);
+      if (
+        renamed &&
+        !aliasList.some((x) => normAddr(x) === normAddr(oldCanon))
+      ) {
+        aliasList.push(oldCanon);
+      }
       const data: Record<string, any> = {
         ...(selected || {}),
         canonical,
         phones: splitList(String(form.phones || "")),
-        aliases: splitList(String(form.aliases || "")),
+        aliases: aliasList,
         districtId: String(form.districtId || ""),
         pricePerBottle:
           String(form.pricePerBottle || "").trim() === ""
@@ -138,17 +151,48 @@ export function AddressesPage() {
             : Number(form.pricePerBottle),
         isOrg: !!form.isOrg,
         notes: String(form.notes || ""),
-        updatedAt: Date.now(),
+        updatedAt: now,
       };
       if (selected) data.id = selected.id;
       else {
         data.id = `a-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
         data.defaults = {};
       }
-      await st.mutate("address", data);
+      const items: Mutation[] = [{ entity: "address", data }];
+      if (renamed && selected) {
+        const oldNorm = normAddr(oldCanon);
+        const touched = orders.filter(
+          (o) =>
+            o.addressId === selected.id ||
+            (!o.addressId && normAddr(o.addressText) === oldNorm),
+        );
+        touched.slice(0, 200).forEach((o, i) => {
+          items.push({
+            entity: "order",
+            data: {
+              ...o,
+              addressId: selected.id,
+              addressText: canonical,
+              updatedAt: now + 1 + i,
+            },
+          });
+        });
+      }
+      const state =
+        items.length > 1
+          ? await st.mutateBatch(items)
+          : await st.mutate("address", data);
+      if (state?.lastError) {
+        st.toast(state.lastError);
+        return;
+      }
       st.toast(selected ? "Адрес сохранён" : "Адрес создан");
       setCreating(false);
       setSelectedId(data.id);
+      const fresh = (state?.snapshot?.addresses || []).find(
+        (x) => x.id === data.id,
+      );
+      if (fresh) openAddress(fresh);
     } catch {
       st.toast("Не удалось сохранить адрес");
     } finally {
@@ -592,7 +636,11 @@ export function AddressesPage() {
                 </div>
               </div>
               <div className="form-grid">
-                <Field label="Адрес (канонический)" className="span2">
+                <Field
+                  label="Адрес (канонический)"
+                  className="span2"
+                  hint="Если исправить написание — прежний вариант станет синонимом, а заказы этого адреса привяжутся к новому"
+                >
                   <input
                     className="input"
                     value={form.canonical || ""}
