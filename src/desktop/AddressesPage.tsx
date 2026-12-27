@@ -576,14 +576,6 @@ export function AddressesPage() {
                       {a.pricePerBottle != null && (
                         <span>{a.pricePerBottle} ₽/бут</span>
                       )}
-                      {a.aliases && a.aliases.length > 0 && (
-                        <span>
-                          синонимы: {a.aliases.slice(0, 3).join(", ")}
-                          {a.aliases.length > 3
-                            ? ` +${a.aliases.length - 3}`
-                            : ""}
-                        </span>
-                      )}
                     </span>
                   </button>
                 </div>
