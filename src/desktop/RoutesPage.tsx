@@ -135,7 +135,7 @@ export function RoutesPage() {
 
   const [date, setDate] = useState<string>(() => workday(today, holidays));
   const [courierId, setCourierId] = useState("");
-  const [city, setCity] = useState<string>(settings.city || "");
+  const city = String(settings.city || "Донецк").trim();
   const [start, setStart] = useState(places[0] || "");
   const [end, setEnd] = useState("");
   const [load, setLoad] = useState("40");
@@ -652,14 +652,6 @@ export function RoutesPage() {
                   min={1}
                   value={load}
                   onChange={(e) => setLoad(e.target.value)}
-                />
-              </Field>
-              <Field label="Город">
-                <input
-                  className="input"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  placeholder="Например, Донецк"
                 />
               </Field>
               <Field

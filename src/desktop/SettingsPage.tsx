@@ -68,7 +68,7 @@ export function SettingsPage() {
   );
   const [deposit, setDeposit] = useState(() => settings.deposit || "600");
   const [pumpPrice, setPumpPrice] = useState(() => settings.pump_price || "0");
-  const [city, setCity] = useState(() => settings.city || "");
+  const [city, setCity] = useState(() => settings.city || "Донецк");
   const [serviceMin, setServiceMin] = useState(
     () => settings.service_min || "10",
   );
@@ -520,13 +520,13 @@ export function SettingsPage() {
           <div className="form-grid">
             <Field
               label="Город по умолчанию"
-              hint="Добавляется к адресам без города при геокодинге"
+              hint="Один город для адресов без города и маршрутов; задаётся здесь, а не в «Маршрутах»"
             >
               <input
                 className="input"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
-                placeholder="Например, Донецк"
+                placeholder="Донецк"
               />
             </Field>
             <Field
