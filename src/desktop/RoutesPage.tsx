@@ -565,18 +565,6 @@ export function RoutesPage() {
     }
   };
 
-  const startOptions: SelectOption[] = [
-    { value: "", label: "— выберите или введите —" },
-    ...places.map((p) => ({ value: p, label: p })),
-    ...(start && !places.includes(start)
-      ? [{ value: start, label: start }]
-      : []),
-  ];
-  const endOptions: SelectOption[] = [
-    { value: "", label: "Как начало (возврат)" },
-    ...places.map((p) => ({ value: p, label: p })),
-    ...(end && !places.includes(end) ? [{ value: end, label: end }] : []),
-  ];
   const courierOptions: SelectOption[] = [
     { value: "", label: "Не назначать (только порядок)" },
     ...couriers.map((c) => ({ value: c.id, label: c.name || "Курьер" })),
@@ -644,20 +632,6 @@ export function RoutesPage() {
                       <option key={p} value={p} />
                     ))}
                   </datalist>
-                  <select
-                    className="select"
-                    style={{ width: 46 }}
-                    aria-label="Из сохранённых мест"
-                    value=""
-                    onChange={(e) => e.target.value && setStart(e.target.value)}
-                  >
-                    <option value="">…</option>
-                    {places.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
                 </div>
               </Field>
               <Field label="Конец рейса" hint="Пусто — вернуться в начало">
@@ -669,20 +643,6 @@ export function RoutesPage() {
                     placeholder="Куда вернуться"
                     list="rs-places"
                   />
-                  <select
-                    className="select"
-                    style={{ width: 46 }}
-                    aria-label="Из сохранённых мест"
-                    value=""
-                    onChange={(e) => setEnd(e.target.value)}
-                  >
-                    <option value="">…</option>
-                    {places.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
                 </div>
               </Field>
               <Field label="Бутылей в рейсе">
