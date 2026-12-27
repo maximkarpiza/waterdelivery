@@ -10,7 +10,7 @@ import {
   UserX,
 } from "lucide-react";
 import type { Role, Snapshot, User } from "../api";
-import { generatePassword, money, plural } from "../logic";
+import { generatePassword, makeUniqueLogin, money, plural } from "../logic";
 import { useStore } from "../store";
 import { Alert, Field, Modal, Select, WaitDots } from "../ui";
 
@@ -140,15 +140,15 @@ export function StaffPage() {
   const save = async () => {
     if (!form || busy) return;
     const roles = ALL_ROLES.filter((r) => form.roles[r]);
+    const takenLogins = users.map((u) => u.login || "");
+    const loginValue = form.id
+      ? form.login
+      : makeUniqueLogin(form.name, takenLogins);
     if (!form.name.trim()) {
       st.toast("Укажите имя сотрудника");
       return;
     }
     if (st.isAdmin) {
-      if (!form.login.trim()) {
-        st.toast("Укажите логин");
-        return;
-      }
       if (!form.id && form.password.length < 4) {
         st.toast("Пароль должен быть не короче 4 символов");
         return;
@@ -167,7 +167,7 @@ export function StaffPage() {
       if (!form.id) {
         const data: Record<string, any> = {
           name: form.name.trim(),
-          login: form.login.trim().toLowerCase(),
+          login: loginValue,
           password: form.password,
           roles,
           ratePerBottle: Number.isFinite(rate) ? rate : 0,
@@ -185,7 +185,7 @@ export function StaffPage() {
         const data: Record<string, any> = {
           id: form.id,
           name: form.name.trim(),
-          login: form.login.trim().toLowerCase(),
+          login: loginValue,
           roles,
           ratePerBottle: Number.isFinite(rate) ? rate : 0,
           permissions: {
@@ -207,7 +207,7 @@ export function StaffPage() {
         st.toast("Сотрудник сохранён");
       } else {
         st.toast(
-          `Сотрудник создан. Логин: ${form.login.trim().toLowerCase()}, пароль: ${form.password}`,
+          `Сотрудник создан. Логин: ${loginValue}, пароль: ${form.password}`,
         );
       }
       await reloadPasswords();
@@ -480,7 +480,21 @@ export function StaffPage() {
               </Alert>
             )}
             <div className="form-grid">
-              <Field label="Имя">
+              <Field
+                label="Имя"
+                hint={
+                  st.isAdmin
+                    ? `Логин для входа: ${
+                        form.id
+                          ? form.login || "—"
+                          : makeUniqueLogin(
+                              form.name,
+                              users.map((u) => u.login || ""),
+                            )
+                      } (создаётся автоматически)`
+                    : undefined
+                }
+              >
                 <input
                   className="input"
                   value={form.name}
@@ -501,18 +515,6 @@ export function StaffPage() {
               </Field>
               {st.isAdmin && (
                 <>
-                  <Field label="Логин">
-                    <input
-                      className="input"
-                      value={form.login}
-                      onChange={(e) =>
-                        setForm({ ...form, login: e.target.value })
-                      }
-                      autoCapitalize="none"
-                      autoComplete="off"
-                      placeholder="латиница или цифры"
-                    />
-                  </Field>
                   <Field
                     label={form.id ? "Новый пароль" : "Пароль"}
                     hint={

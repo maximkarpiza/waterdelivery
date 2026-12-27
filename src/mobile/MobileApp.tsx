@@ -56,6 +56,7 @@ import {
   formatHistoryChanges,
   generatePassword,
   holidaysList,
+  makeUniqueLogin,
   lastCallForAddress,
   lastCallForOrder,
   money,
@@ -3365,6 +3366,12 @@ function StaffFormSheet({
   const [courierId, setCourierId] = useState(user?.courierId || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const effectiveLogin = user
+    ? login.trim().toLowerCase()
+    : makeUniqueLogin(
+        name,
+        users.map((u) => u.login || ""),
+      );
 
   const save = async () => {
     if (busy) return;
@@ -3377,10 +3384,6 @@ function StaffFormSheet({
       return;
     }
     if (isAdmin) {
-      if (!login.trim()) {
-        setError("Укажите логин");
-        return;
-      }
       if (!user && password.length < 4) {
         setError("Пароль не короче 4 символов");
         return;
@@ -3397,7 +3400,7 @@ function StaffFormSheet({
       if (!user) {
         state = await st.mutate("user_create", {
           name: name.trim(),
-          login: login.trim().toLowerCase(),
+          login: effectiveLogin,
           password,
           roles: roleList,
           ratePerBottle: Number.isFinite(r) ? r : 0,
@@ -3414,7 +3417,7 @@ function StaffFormSheet({
         const data: Record<string, any> = {
           id: user.id,
           name: name.trim(),
-          login: login.trim().toLowerCase(),
+          login: effectiveLogin,
           roles: roleList,
           ratePerBottle: Number.isFinite(r) ? r : 0,
           permissions: {
@@ -3435,7 +3438,7 @@ function StaffFormSheet({
       st.toast(
         user
           ? "Сотрудник сохранён"
-          : `Сотрудник создан. Логин: ${login.trim().toLowerCase()}, пароль: ${password}`,
+          : `Сотрудник создан. Логин: ${effectiveLogin}, пароль: ${password}`,
       );
       if (reloadPasswords) await reloadPasswords();
       onClose();
@@ -3469,7 +3472,14 @@ function StaffFormSheet({
             </div>
           )}
           <div className="m-grid2">
-            <Field label="Имя">
+            <Field
+              label="Имя"
+              hint={
+                isAdmin
+                  ? `Логин для входа: ${effectiveLogin || "—"} (создаётся автоматически)`
+                  : undefined
+              }
+            >
               <input
                 className="input"
                 value={name}
@@ -3489,44 +3499,32 @@ function StaffFormSheet({
               />
             </Field>
             {isAdmin && (
-              <>
-                <Field label="Логин">
+              <Field
+                label={user ? "Новый пароль" : "Пароль"}
+                hint={
+                  user
+                    ? `Текущий: ${passwords?.[user.id] || "не загружен"} · пусто — без изменений`
+                    : "Сгенерирован автоматически, сохранится в карточке"
+                }
+              >
+                <div className="row gap6">
                   <input
                     className="input"
-                    value={login}
-                    onChange={(e) => setLogin(e.target.value)}
-                    autoCapitalize="none"
+                    style={{ flex: 1 }}
+                    type="text"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
                     autoComplete="off"
-                    placeholder="sergey"
                   />
-                </Field>
-                <Field
-                  label={user ? "Новый пароль" : "Пароль"}
-                  hint={
-                    user
-                      ? `Текущий: ${passwords?.[user.id] || "не загружен"} · пусто — без изменений`
-                      : "Сгенерирован автоматически, сохранится в карточке"
-                  }
-                >
-                  <div className="row gap6">
-                    <input
-                      className="input"
-                      style={{ flex: 1 }}
-                      type="text"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      autoComplete="off"
-                    />
-                    <button
-                      type="button"
-                      className="btn sm outline"
-                      onClick={() => setPassword(generatePassword())}
-                    >
-                      Сгенерировать
-                    </button>
-                  </div>
-                </Field>
-              </>
+                  <button
+                    type="button"
+                    className="btn sm outline"
+                    onClick={() => setPassword(generatePassword())}
+                  >
+                    Сгенерировать
+                  </button>
+                </div>
+              </Field>
             )}
           </div>
           {isAdmin && (

@@ -684,3 +684,70 @@ export function generatePassword(len = 8): string {
   }
   return Array.from(arr, (x) => chars[x % chars.length]).join("");
 }
+
+const LOGIN_TRANSLIT: Record<string, string> = {
+  а: "a",
+  б: "b",
+  в: "v",
+  г: "g",
+  д: "d",
+  е: "e",
+  ё: "e",
+  ж: "zh",
+  з: "z",
+  и: "i",
+  й: "y",
+  к: "k",
+  л: "l",
+  м: "m",
+  н: "n",
+  о: "o",
+  п: "p",
+  р: "r",
+  с: "s",
+  т: "t",
+  у: "u",
+  ф: "f",
+  х: "h",
+  ц: "c",
+  ч: "ch",
+  ш: "sh",
+  щ: "sch",
+  ъ: "",
+  ы: "y",
+  ь: "",
+  э: "e",
+  ю: "yu",
+  я: "ya",
+  і: "i",
+  ї: "yi",
+  є: "ye",
+  ґ: "g",
+};
+
+export function loginFromName(name: string): string {
+  const raw = Array.from(String(name || "").toLowerCase())
+    .map((ch) => LOGIN_TRANSLIT[ch] ?? ch)
+    .join("");
+  const cleaned = raw.replace(/[^a-z0-9]+/g, "").slice(0, 20);
+  return cleaned || "user";
+}
+
+export function makeUniqueLogin(name: string, taken: string[]): string {
+  const base = loginFromName(name);
+  const set = new Set(
+    taken
+      .map((x) =>
+        String(x || "")
+          .trim()
+          .toLowerCase(),
+      )
+      .filter(Boolean),
+  );
+  if (!set.has(base)) return base;
+  for (let i = 2; i < 1000; i++) {
+    const candidate = `${base}${i}`;
+    if (!set.has(candidate)) return candidate;
+  }
+  return `${base}${Math.floor(1000 + Math.random() * 9000)}`;
+}
