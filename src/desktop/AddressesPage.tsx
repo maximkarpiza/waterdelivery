@@ -39,10 +39,11 @@ export function AddressesPage() {
   );
 
   const [search, setSearch] = useState("");
+  const [districtFilter, setDistrictFilter] = useState("all");
   const [listLimit, setListLimit] = useState(150);
   useEffect(() => {
     setListLimit(150);
-  }, [search]);
+  }, [search, districtFilter]);
   const [selectedId, setSelectedId] = useState<string>("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -67,6 +68,14 @@ export function AddressesPage() {
     const q = normAddr(search);
     return addresses
       .filter((a) => {
+        if (districtFilter === "__none__") {
+          if (a.districtId) return false;
+        } else if (
+          districtFilter !== "all" &&
+          a.districtId !== districtFilter
+        ) {
+          return false;
+        }
         if (!q) return true;
         return normAddr(
           [
@@ -79,7 +88,7 @@ export function AddressesPage() {
       })
       .slice()
       .sort((a, b) => a.canonical.localeCompare(b.canonical, "ru"));
-  }, [addresses, search]);
+  }, [addresses, search, districtFilter]);
 
   const selected = addresses.find((a) => a.id === selectedId) || null;
 
@@ -449,7 +458,10 @@ export function AddressesPage() {
   };
 
   return (
-    <div className="col gap12" style={{ height: "100%" }}>
+    <div
+      className="col gap12"
+      style={{ flex: 1, minHeight: 0, height: "100%" }}
+    >
       <div className="toolbar">
         <div className="input-wrap" style={{ width: 320 }}>
           <Search size={16} />
@@ -458,6 +470,17 @@ export function AddressesPage() {
             placeholder="Поиск по адресу, телефону, синониму"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+        <div style={{ width: 220 }}>
+          <Select
+            value={districtFilter}
+            options={[
+              { value: "all", label: "Все районы" },
+              { value: "__none__", label: "Без района" },
+              ...districts.map((d) => ({ value: d.id, label: d.name })),
+            ]}
+            onChange={setDistrictFilter}
           />
         </div>
         <span className="spacer" />
@@ -496,12 +519,21 @@ export function AddressesPage() {
         </button>
       </div>
 
-      <div className="split-2" style={{ flex: 1, minHeight: 0 }}>
+      <div
+        className="split-2"
+        style={{
+          flex: 1,
+          minHeight: 0,
+          gridTemplateRows: "minmax(0, 1fr)",
+          alignItems: "stretch",
+        }}
+      >
         <div
           className="card"
           style={{
             display: "flex",
             flexDirection: "column",
+            minHeight: 0,
             maxHeight: "100%",
           }}
         >
@@ -518,7 +550,7 @@ export function AddressesPage() {
           </div>
           <div
             className="list"
-            style={{ flex: 1 }}
+            style={{ flex: 1, minHeight: 0 }}
             onScroll={(e) => {
               const el = e.currentTarget;
               if (el.scrollTop + el.clientHeight >= el.scrollHeight - 200) {
@@ -592,7 +624,15 @@ export function AddressesPage() {
           </div>
         </div>
 
-        <div className="card" style={{ padding: 18, minHeight: 320 }}>
+        <div
+          className="card"
+          style={{
+            padding: 18,
+            minHeight: 320,
+            minWidth: 0,
+            overflowY: "auto",
+          }}
+        >
           {!creating && !selected && (
             <Empty
               icon={<Pencil size={20} />}
