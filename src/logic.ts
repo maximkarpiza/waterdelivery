@@ -686,10 +686,45 @@ export function generatePassword(len = 8): string {
 }
 
 // Логин сотрудника — его имя как есть (регистр не важен). При совпадении имён — суффикс.
+export function userPresence(
+  u: User,
+  now = Date.now(),
+): { text: string; online: boolean } {
+  const seen = Number(u.lastSeenAt || 0);
+  if (!seen) return { text: "не подключался", online: false };
+  const diff = Math.max(0, now - seen);
+  if (diff < 5 * 60 * 1000) return { text: "в сети", online: true };
+  if (diff < 60 * 60 * 1000) {
+    return {
+      text: `был ${Math.max(1, Math.round(diff / 60000))} мин назад`,
+      online: false,
+    };
+  }
+  const d = new Date(seen);
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const n = new Date(now);
+  const sameDay =
+    d.getFullYear() === n.getFullYear() &&
+    d.getMonth() === n.getMonth() &&
+    d.getDate() === n.getDate();
+  if (sameDay) return { text: `был сегодня в ${hm}`, online: false };
+  const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return { text: `был ${fmtDateRu(iso)} в ${hm}`, online: false };
+}
+
 export function makeUniqueLogin(name: string, taken: string[]): string {
-  const base = String(name || "").trim().toLowerCase() || "user";
+  const base =
+    String(name || "")
+      .trim()
+      .toLowerCase() || "user";
   const set = new Set(
-    taken.map((x) => String(x || "").trim().toLowerCase()).filter(Boolean),
+    taken
+      .map((x) =>
+        String(x || "")
+          .trim()
+          .toLowerCase(),
+      )
+      .filter(Boolean),
   );
   if (!set.has(base)) return base;
   for (let i = 2; i < 1000; i++) {

@@ -57,6 +57,7 @@ import {
   generatePassword,
   holidaysList,
   makeUniqueLogin,
+  userPresence,
   lastCallForAddress,
   lastCallForOrder,
   money,
@@ -2140,7 +2141,7 @@ export function MobileApp() {
                               : ""}
                             {u.id === "u-admin"
                               ? ` · логин: ${u.login || "admin"}`
-                              : " · вход по имени"}
+                              : ""}
                           </div>
                           {isAdmin && (
                             <div className="small dim">
@@ -2151,11 +2152,16 @@ export function MobileApp() {
                             </div>
                           )}
                         </div>
-                        <span
-                          className={`badge ${u.status === "approved" ? "done" : "warn"}`}
-                        >
-                          {u.status === "approved" ? "активен" : u.status}
-                        </span>
+                        {(() => {
+                          const p = userPresence(u);
+                          return (
+                            <span className={`badge ${p.online ? "done" : ""}`}>
+                              {u.status && u.status !== "approved"
+                                ? u.status
+                                : p.text}
+                            </span>
+                          );
+                        })()}
                       </div>
                       <div className="m-staff-actions">
                         <button

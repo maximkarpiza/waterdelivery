@@ -19,6 +19,9 @@ export interface User {
   hasPassword?: boolean;
   createdAt?: number;
   updatedAt?: number;
+  lastSeenAt?: number;
+  lastLoginAt?: number;
+  hasSession?: boolean;
 }
 
 export interface Address {

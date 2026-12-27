@@ -10,7 +10,14 @@ import {
   UserX,
 } from "lucide-react";
 import type { Role, Snapshot, User } from "../api";
-import { generatePassword, makeUniqueLogin, money, plural } from "../logic";
+import {
+  fmtDateTime,
+  generatePassword,
+  makeUniqueLogin,
+  money,
+  plural,
+  userPresence,
+} from "../logic";
 import { useStore } from "../store";
 import { Alert, Field, Modal, Select, WaitDots } from "../ui";
 
@@ -335,14 +342,11 @@ export function StaffPage() {
                       <span className="chip accent">это вы</span>
                     ) : null}
                   </div>
-                  <div className="small dim">
-                    {u.id === "u-admin"
-                      ? `логин: ${u.login || "admin"} · главный администратор`
-                      : `вход по имени: ${u.name || "—"}`}
-                    {u.status
-                      ? ` · ${u.status === "approved" ? "активен" : u.status}`
-                      : ""}
-                  </div>
+                  {u.id === "u-admin" && (
+                    <div className="small dim">
+                      логин: {u.login || "admin"} · главный администратор
+                    </div>
+                  )}
                   {st.isAdmin && (
                     <div className="small dim" style={{ marginTop: 2 }}>
                       пароль:{" "}
@@ -352,11 +356,21 @@ export function StaffPage() {
                     </div>
                   )}
                 </div>
-                <span
-                  className={`badge ${u.status === "approved" ? "done" : "warn"}`}
-                >
-                  {u.status === "approved" ? "активен" : u.status || "—"}
-                </span>
+                {(() => {
+                  const p = userPresence(u);
+                  return (
+                    <span
+                      className={`badge ${p.online ? "done" : ""}`}
+                      title={
+                        u.lastLoginAt
+                          ? `Последний вход: ${fmtDateTime(u.lastLoginAt)}`
+                          : "Ещё не входил"
+                      }
+                    >
+                      {u.status && u.status !== "approved" ? u.status : p.text}
+                    </span>
+                  );
+                })()}
               </div>
               <div className="row gap6 wrap mt8">
                 {(u.roles || []).map((r) => (
