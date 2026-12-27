@@ -84,18 +84,18 @@ export function StaffPage() {
   useEffect(() => {
     void reloadPasswords();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [snap.users, st.isAdmin]);
+  }, [snap.users, snap.rev, st.isAdmin]);
 
   const copyCreds = async (u: User) => {
     const pw = passwords[u.id] || "";
-    const text = `WaterDelivery\nЛогин: ${u.login || ""}${pw ? `\nПароль: ${pw}` : ""}`;
+    if (!pw) {
+      st.toast("Пароль ещё не загружен — нажмите «Новый пароль»");
+      return;
+    }
+    const text = `WaterDelivery\nЛогин: ${u.login || ""}\nПароль: ${pw}`;
     try {
       await navigator.clipboard.writeText(text);
-      st.toast(
-        pw
-          ? "Логин и пароль скопированы"
-          : "Логин скопирован (пароль не сохранён)",
-      );
+      st.toast("Логин и пароль скопированы");
     } catch {
       st.toast("Не удалось скопировать");
     }
@@ -116,7 +116,8 @@ export function StaffPage() {
     st.toast(`Новый пароль: ${pw}`);
   };
 
-  const openNew = () => setForm(emptyForm());
+  const openNew = () =>
+    setForm({ ...emptyForm(), password: generatePassword() });
   const openEdit = (u: User) => {
     setForm({
       id: u.id,
@@ -202,7 +203,13 @@ export function StaffPage() {
         st.toast(state.lastError);
         return;
       }
-      st.toast(form.id ? "Сотрудник сохранён" : "Сотрудник создан");
+      if (form.id) {
+        st.toast("Сотрудник сохранён");
+      } else {
+        st.toast(
+          `Сотрудник создан. Логин: ${form.login.trim().toLowerCase()}, пароль: ${form.password}`,
+        );
+      }
       await reloadPasswords();
       setForm(null);
     } catch (e: any) {
@@ -336,7 +343,7 @@ export function StaffPage() {
                     <div className="small dim" style={{ marginTop: 2 }}>
                       пароль:{" "}
                       <b style={{ userSelect: "text" }}>
-                        {passwords[u.id] || "— не сохранён"}
+                        {passwords[u.id] || "не загружен"}
                       </b>
                     </div>
                   )}
@@ -387,7 +394,7 @@ export function StaffPage() {
                     <button
                       className="btn sm outline"
                       onClick={() => void copyCreds(u)}
-                      disabled={!u.login}
+                      disabled={!u.login || !passwords[u.id]}
                     >
                       <Copy size={13} /> Копировать вход
                     </button>
@@ -510,8 +517,8 @@ export function StaffPage() {
                     label={form.id ? "Новый пароль" : "Пароль"}
                     hint={
                       form.id
-                        ? `Текущий: ${passwords[form.id] || "не сохранён"} · пусто — оставить прежний`
-                        : "Не короче 4 символов"
+                        ? `Текущий: ${passwords[form.id] || "не загружен"} · пусто — оставить прежний`
+                        : "Сгенерирован автоматически, сохранится и будет виден в карточке"
                     }
                   >
                     <div className="row gap6">

@@ -1154,17 +1154,17 @@ export function MobileApp() {
   useEffect(() => {
     void reloadPasswords();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin, users]);
+  }, [isAdmin, users, snap.rev]);
   const copyCreds = async (u: User) => {
     const pw = passwords[u.id] || "";
-    const text = `WaterDelivery\nЛогин: ${u.login || ""}${pw ? `\nПароль: ${pw}` : ""}`;
+    if (!pw) {
+      st.toast("Пароль ещё не загружен — нажмите «Новый пароль»");
+      return;
+    }
+    const text = `WaterDelivery\nЛогин: ${u.login || ""}\nПароль: ${pw}`;
     try {
       await navigator.clipboard.writeText(text);
-      st.toast(
-        pw
-          ? "Логин и пароль скопированы"
-          : "Логин скопирован (пароль не сохранён)",
-      );
+      st.toast("Логин и пароль скопированы");
     } catch {
       st.toast("Не удалось скопировать");
     }
@@ -2144,7 +2144,7 @@ export function MobileApp() {
                             <div className="small dim">
                               пароль:{" "}
                               <b style={{ userSelect: "text" }}>
-                                {passwords[u.id] || "— не сохранён"}
+                                {passwords[u.id] || "не загружен"}
                               </b>
                             </div>
                           )}
@@ -2164,7 +2164,7 @@ export function MobileApp() {
                         </button>
                         <button
                           className="btn sm outline"
-                          disabled={!u.login}
+                          disabled={!u.login || !passwords[u.id]}
                           onClick={() => void copyCreds(u)}
                         >
                           <Copy size={13} /> Вход
@@ -3344,7 +3344,9 @@ function StaffFormSheet({
   const me = st.me;
   const [name, setName] = useState(user?.name || "");
   const [login, setLogin] = useState(user?.login || "");
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useState(() =>
+    user ? "" : generatePassword(),
+  );
   const [roles, setRoles] = useState<Record<string, boolean>>({
     admin: (user?.roles || []).includes("admin"),
     dispatcher: (user?.roles || []).includes("dispatcher"),
@@ -3430,7 +3432,11 @@ function StaffFormSheet({
         setError(state.lastError);
         return;
       }
-      st.toast(user ? "Сотрудник сохранён" : "Сотрудник создан");
+      st.toast(
+        user
+          ? "Сотрудник сохранён"
+          : `Сотрудник создан. Логин: ${login.trim().toLowerCase()}, пароль: ${password}`,
+      );
       if (reloadPasswords) await reloadPasswords();
       onClose();
     } catch (e: any) {
@@ -3498,8 +3504,8 @@ function StaffFormSheet({
                   label={user ? "Новый пароль" : "Пароль"}
                   hint={
                     user
-                      ? `Текущий: ${passwords?.[user.id] || "не сохранён"} · пусто — без изменений`
-                      : "Не короче 4 символов"
+                      ? `Текущий: ${passwords?.[user.id] || "не загружен"} · пусто — без изменений`
+                      : "Сгенерирован автоматически, сохранится в карточке"
                   }
                 >
                   <div className="row gap6">
