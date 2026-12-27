@@ -1,6 +1,6 @@
 [package]
 name = "waterdelivery"
-version = "1.0.3"
+version = "1.0.4"
 description = "WaterDelivery — доставка воды: диспетчер, курьер, склад"
 edition = "2021"
 

@@ -30,6 +30,7 @@ import {
   RefreshCw,
   Send,
   Settings,
+  ShieldCheck,
   Trash2,
   UserCheck,
   UserPlus,
@@ -38,7 +39,7 @@ import {
   X,
 } from "lucide-react";
 import type { CallItem, Order, Role, Snapshot, User } from "../api";
-import { isTauri, nativeCall } from "../api";
+import { isAndroidRuntime, isTauri, nativeCall } from "../api";
 import {
   addDays,
   bottlesWord,
@@ -120,6 +121,8 @@ function lsGetJson<T>(key: string, fallback: T): T {
     return fallback;
   }
 }
+
+const INSTALL_DECLINED_KEY = "wd_install_perm_declined";
 
 export function MobileApp() {
   const st = useStore();
@@ -823,6 +826,44 @@ export function MobileApp() {
   const [forceStatus, setForceStatus] = useState("");
   const [forceError, setForceError] = useState("");
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [installPermGranted, setInstallPermGranted] = useState<boolean | null>(
+    null,
+  );
+  const [installPermDeclined, setInstallPermDeclined] = useState(
+    () => localStorage.getItem(INSTALL_DECLINED_KEY) === "1",
+  );
+  const [installPermPrompt, setInstallPermPrompt] = useState(false);
+
+  const refreshInstallPermission = useCallback(
+    async (promptIfNeeded = false) => {
+      if (!isAndroidRuntime()) return;
+      const res = await nativeCall<any>("canInstall", {}).catch(() => null);
+      if (!res?.ok) return;
+      const granted = !!res.granted;
+      setInstallPermGranted(granted);
+      if (
+        !granted &&
+        promptIfNeeded &&
+        localStorage.getItem(INSTALL_DECLINED_KEY) !== "1"
+      ) {
+        setInstallPermPrompt(true);
+      }
+    },
+    [],
+  );
+
+  const acceptInstallPermission = async () => {
+    setInstallPermPrompt(false);
+    localStorage.removeItem(INSTALL_DECLINED_KEY);
+    setInstallPermDeclined(false);
+    await nativeCall("openInstallPermission", {}).catch(() => undefined);
+  };
+
+  const declineInstallPermission = () => {
+    localStorage.setItem(INSTALL_DECLINED_KEY, "1");
+    setInstallPermDeclined(true);
+    setInstallPermPrompt(false);
+  };
 
   const installUpdateInfo = async (info: any): Promise<boolean> => {
     const res = await nativeCall<any>("downloadAndInstallUpdate", {
@@ -920,6 +961,7 @@ export function MobileApp() {
       void nativeCall("requestNativePermissions", {}).catch(() => undefined);
     }
     void checkAppUpdate(false);
+    void refreshInstallPermission(true);
     void nativeCall<any>("appInfo", {})
       .then((i) => i?.version && setAppVersion(String(i.version)))
       .catch(() => apiInfoFallback());
@@ -929,6 +971,16 @@ export function MobileApp() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!isAndroidRuntime()) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible")
+        void refreshInstallPermission(false);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [refreshInstallPermission]);
 
   // ---------- вспомогательные ----------
   const headerStatus = st.syncing ? (
@@ -1820,6 +1872,29 @@ export function MobileApp() {
                 Скачает последний релиз с GitHub и запустит установку — в том
                 числе поверх уже установленной версии.
               </p>
+              {isAndroidRuntime() && installPermGranted !== null && (
+                <div className="mb8">
+                  <div className="m-meta-line mb8">
+                    Установка обновлений:{" "}
+                    {installPermGranted
+                      ? "разрешена"
+                      : installPermDeclined
+                        ? "разрешение отклонено"
+                        : "разрешение не выдано"}
+                  </div>
+                  {!installPermGranted && (
+                    <button
+                      className="btn block"
+                      onClick={() => void acceptInstallPermission()}
+                    >
+                      <ShieldCheck size={16} />{" "}
+                      {installPermDeclined
+                        ? "Всё же разрешить установку"
+                        : "Разрешить установку"}
+                    </button>
+                  )}
+                </div>
+              )}
               <button
                 className="btn primary block"
                 onClick={() => void checkAppUpdate(true)}
@@ -1968,6 +2043,43 @@ export function MobileApp() {
           </button>
         ))}
       </nav>
+
+      {/* ===================== ЗАПРОС РАЗРЕШЕНИЯ НА УСТАНОВКУ ===================== */}
+      {installPermPrompt && (
+        <div
+          className="m-sheet-bg"
+          onClick={(e) =>
+            e.target === e.currentTarget && declineInstallPermission()
+          }
+        >
+          <div className="m-sheet" role="dialog" aria-modal="true">
+            <div className="m-sheet-grab" />
+            <div className="m-sheet-head">
+              <div className="grow">
+                <div className="m-sheet-title">
+                  Разрешить установку обновлений?
+                </div>
+                <div className="m-sheet-sub">
+                  Чтобы приложение могло само устанавливать новые версии,
+                  разрешите установку из этого приложения. Можно отказаться —
+                  тогда обновления придётся ставить вручную.
+                </div>
+              </div>
+            </div>
+            <div className="m-sheet-body">
+              <button
+                className="btn primary block"
+                onClick={() => void acceptInstallPermission()}
+              >
+                <ShieldCheck size={16} /> Разрешить
+              </button>
+              <button className="btn block" onClick={declineInstallPermission}>
+                Отказаться
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ===================== ШТОРКИ ===================== */}
       {sheet && (
