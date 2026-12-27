@@ -44,6 +44,17 @@ export function AddressesPage() {
     setListLimit(150);
   }, [search]);
   const [selectedId, setSelectedId] = useState<string>("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergePrimary, setMergePrimary] = useState("");
+  const togglePick = (id: string, on: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState<Record<string, any>>({});
   const [busy, setBusy] = useState(false);
@@ -155,6 +166,11 @@ export function AddressesPage() {
     await st.mutate("address", { ...a, deleted: true, updatedAt: Date.now() });
     st.toast("Адрес удалён");
     setSelectedId("");
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(a.id);
+      return next;
+    });
   };
 
   const mergeFromInto = async (from: Address, to: Address) => {
@@ -164,16 +180,71 @@ export function AddressesPage() {
       okLabel: "Объединить",
     });
     if (!ok) return;
+    const primaryPhone = lastCalledPhone([to, from]);
     await st.mutate("address_merge", {
       fromId: from.id,
       toId: to.id,
+      primaryPhone,
       updatedAt: Date.now(),
     });
     st.toast("Адреса объединены");
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(from.id);
+      return next;
+    });
     if (mergeTarget) setMergeTarget("");
     if (selectedId === from.id) {
       setSelectedId(to.id);
       openAddress({ ...to });
+    }
+  };
+
+  const openMergeSelected = () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length < 2) return;
+    setMergePrimary(ids[0]);
+    setMergeOpen(true);
+  };
+
+  const confirmMergeSelected = async () => {
+    const ids = Array.from(selectedIds);
+    const primaryId = mergePrimary || ids[0];
+    const primary = addresses.find((a) => a.id === primaryId);
+    if (!primary) return;
+    const fromIds = ids.filter((id) => id !== primaryId);
+    if (!fromIds.length) return;
+    setBusy(true);
+    try {
+      const subset = ids
+        .map((id) => addresses.find((a) => a.id === id))
+        .filter(Boolean) as Address[];
+      const primaryPhone = lastCalledPhone(subset);
+      const now = Date.now();
+      const state = await st.mutateBatch(
+        fromIds.map((fromId, i) => ({
+          entity: "address_merge",
+          data: {
+            fromId,
+            toId: primaryId,
+            primaryPhone,
+            updatedAt: now + i,
+          },
+        })),
+      );
+      if (state?.lastError) {
+        st.toast(state.lastError);
+        return;
+      }
+      st.toast(`Объединено адресов: ${fromIds.length}`);
+      setSelectedIds(new Set());
+      setMergeOpen(false);
+      setSelectedId(primaryId);
+      openAddress(primary);
+    } catch {
+      st.toast("Не удалось объединить адреса");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -200,47 +271,74 @@ export function AddressesPage() {
     return counts;
   }, [addresses, orders, addrByNorm]);
 
+  const lastCalledPhone = (subset: Address[]): string => {
+    const phones = new Set<string>();
+    for (const a of subset) {
+      for (const p of a.phones || []) {
+        const k = phoneKey10(p);
+        if (k.length >= 7) phones.add(k);
+      }
+    }
+    if (!phones.size) return "";
+    let bestPhone = "";
+    let bestAt = -1;
+    for (const c of snap.calls || []) {
+      const k = phoneKey10(c.phone);
+      if (!phones.has(k)) continue;
+      const at = Number(c.incomingAt || c.updatedAt || 0);
+      if (at > bestAt && c.phone) {
+        bestAt = at;
+        bestPhone = String(c.phone);
+      }
+    }
+    const ids = new Set(subset.map((a) => a.id));
+    const norms = new Set(
+      subset.map((a) => normAddr(a.canonical)).filter(Boolean),
+    );
+    for (const o of orders) {
+      const match =
+        (o.addressId && ids.has(o.addressId)) ||
+        norms.has(normAddr(o.addressText));
+      if (!match || !o.phone) continue;
+      const at = Number(
+        (o as any).receivedAt ||
+          (o as any).callAt ||
+          o.updatedAt ||
+          o.createdAt ||
+          0,
+      );
+      if (at > bestAt) {
+        bestAt = at;
+        bestPhone = String(o.phone);
+      }
+    }
+    return bestPhone;
+  };
+
   const duplicateInfo = useMemo(() => {
     type Pair = { a: Address; b: Address; reason: string };
     const pairs: Pair[] = [];
-    const seen = new Set<string>();
     const MAX_PAIRS = 300;
     let truncated = false;
-    const push = (a: Address, b: Address, reason: string) => {
-      if (pairs.length >= MAX_PAIRS) {
-        truncated = true;
-        return;
-      }
-      const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      pairs.push({ a, b, reason });
-    };
-    const byCanon = new Map<string, Address[]>();
-    const byPhone = new Map<string, Address[]>();
+    const groups = new Map<string, Address[]>();
     for (const a of addresses) {
       const ck = normAddr(a.canonical);
-      if (ck) {
-        const list = byCanon.get(ck);
-        if (list) {
-          for (const prev of list) push(prev, a, "одинаковый адрес");
-          if (list.length < 50) list.push(a);
-        } else {
-          byCanon.set(ck, [a]);
+      if (!ck) continue;
+      const list = groups.get(ck);
+      if (list) list.push(a);
+      else groups.set(ck, [a]);
+    }
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      const primary = list[0];
+      for (let i = 1; i < list.length; i++) {
+        if (pairs.length >= MAX_PAIRS) {
+          truncated = true;
+          break;
         }
+        pairs.push({ a: primary, b: list[i], reason: "одинаковый адрес" });
       }
-      const phones = Array.from(
-        new Set((a.phones || []).map(phoneKey10).filter((x) => x.length >= 7)),
-      );
-      for (const p of phones) {
-        const list = byPhone.get(p);
-        if (list) {
-          for (const prev of list) push(prev, a, "общий телефон");
-          if (list.length < 50) list.push(a);
-        } else {
-          byPhone.set(p, [a]);
-        }
-      }
+      if (truncated) break;
     }
     return { pairs, truncated };
   }, [addresses]);
@@ -292,6 +390,24 @@ export function AddressesPage() {
           />
         </div>
         <span className="spacer" />
+        {selectedIds.size > 0 && (
+          <>
+            <span className="small dim">Выбрано: {selectedIds.size}</span>
+            <button
+              className="btn primary"
+              disabled={selectedIds.size < 2 || busy}
+              onClick={openMergeSelected}
+            >
+              <GitMerge size={15} /> Объединить выбранные
+            </button>
+            <button
+              className="btn ghost sm"
+              onClick={() => setSelectedIds(new Set())}
+            >
+              Снять
+            </button>
+          </>
+        )}
         {duplicateInfo.pairs.length > 0 && (
           <button className="btn outline" onClick={() => setDupOpen(true)}>
             <GitMerge size={15} /> Возможные дубли{" "}
@@ -351,34 +467,47 @@ export function AddressesPage() {
             {filtered.slice(0, listLimit).map((a) => {
               const dn =
                 districts.find((d) => d.id === a.districtId)?.name || "";
+              const picked = selectedIds.has(a.id);
               return (
-                <button
+                <div
                   key={a.id}
-                  className={`list-item ${a.id === selectedId ? "on" : ""}`}
-                  onClick={() => openAddress(a)}
+                  className={`list-item addr-item ${a.id === selectedId ? "on" : ""} ${picked ? "picked" : ""}`}
                 >
-                  <span className="row between gap8">
-                    <span className="ttl">{a.canonical}</span>
-                    {a.isOrg && (
-                      <Building2
-                        size={14}
-                        style={{ color: "var(--ink-3)", flex: "none" }}
-                      />
-                    )}
-                  </span>
-                  <span className="sub row gap8 wrap">
-                    {dn && <span>{dn}</span>}
-                    {a.phones?.[0] && (
-                      <span className="row gap4">
-                        <Phone size={11} /> {a.phones[0]}
-                      </span>
-                    )}
-                    <span>{ordersCountFor(a)} зак.</span>
-                    {a.pricePerBottle != null && (
-                      <span>{a.pricePerBottle} ₽/бут</span>
-                    )}
-                  </span>
-                </button>
+                  <input
+                    type="checkbox"
+                    className="addr-check"
+                    checked={picked}
+                    onChange={(e) => togglePick(a.id, e.target.checked)}
+                    aria-label={`Выбрать адрес ${a.canonical}`}
+                  />
+                  <button
+                    type="button"
+                    className="addr-open"
+                    onClick={() => openAddress(a)}
+                  >
+                    <span className="row between gap8">
+                      <span className="ttl">{a.canonical}</span>
+                      {a.isOrg && (
+                        <Building2
+                          size={14}
+                          style={{ color: "var(--ink-3)", flex: "none" }}
+                        />
+                      )}
+                    </span>
+                    <span className="sub row gap8 wrap">
+                      {dn && <span>{dn}</span>}
+                      {a.phones?.[0] && (
+                        <span className="row gap4">
+                          <Phone size={11} /> {a.phones[0]}
+                        </span>
+                      )}
+                      <span>{ordersCountFor(a)} зак.</span>
+                      {a.pricePerBottle != null && (
+                        <span>{a.pricePerBottle} ₽/бут</span>
+                      )}
+                    </span>
+                  </button>
+                </div>
               );
             })}
             {filtered.length > listLimit && (
@@ -565,10 +694,68 @@ export function AddressesPage() {
         </div>
       </div>
 
+      {mergeOpen && (
+        <Modal
+          title="Объединить адреса"
+          sub="Выберите основной адрес для отображения в заказах. Остальные станут его синонимами, их заказы перейдут на основной адрес; телефон последнего звонка станет основным."
+          onClose={() => !busy && setMergeOpen(false)}
+          footer={
+            <>
+              <button
+                className="btn outline"
+                onClick={() => setMergeOpen(false)}
+                disabled={busy}
+              >
+                Отмена
+              </button>
+              <button
+                className="btn primary"
+                onClick={() => void confirmMergeSelected()}
+                disabled={busy}
+              >
+                {busy ? <WaitDots /> : <GitMerge size={15} />} Объединить (
+                {selectedIds.size})
+              </button>
+            </>
+          }
+        >
+          <div className="col gap8 merge-opts">
+            {Array.from(selectedIds).map((id) => {
+              const a = addresses.find((x) => x.id === id);
+              if (!a) return null;
+              const on = mergePrimary === id;
+              return (
+                <label key={id} className={`merge-opt ${on ? "on" : ""}`}>
+                  <input
+                    type="radio"
+                    name="merge-primary"
+                    checked={on}
+                    onChange={() => setMergePrimary(id)}
+                  />
+                  <div className="grow">
+                    <div className="strong">{a.canonical}</div>
+                    <div className="small dim">
+                      {(a.phones || []).join(", ") || "без телефона"} · заказов:{" "}
+                      {ordersCountFor(a)}
+                    </div>
+                    {a.aliases && a.aliases.length > 0 && (
+                      <div className="small dim">
+                        синонимы: {a.aliases.join(", ")}
+                      </div>
+                    )}
+                  </div>
+                  {on && <span className="chip accent">основной</span>}
+                </label>
+              );
+            })}
+          </div>
+        </Modal>
+      )}
+
       {dupOpen && (
         <Modal
           title="Возможные дубли адресов"
-          sub="Одинаковый адрес или общий телефон. Объединяйте осторожно: заказы старого адреса перейдут на новый."
+          sub="Адреса с одинаковым написанием. Объединяйте осторожно: заказы старого адреса перейдут на новый."
           onClose={() => setDupOpen(false)}
           size="lg"
         >

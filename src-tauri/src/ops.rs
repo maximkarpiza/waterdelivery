@@ -348,6 +348,18 @@ fn apply_address_merge(state: &mut Value, data: &Value, op: &SyncOp) {
             }
         }
     }
+    let primary_phone = field_text(data, "primaryPhone").trim().to_string();
+    if !primary_phone.is_empty() {
+        if let Some(pos) = phones
+            .iter()
+            .position(|p| text_of(p).trim() == primary_phone)
+        {
+            let v = phones.remove(pos);
+            phones.insert(0, v);
+        } else {
+            phones.insert(0, json!(primary_phone));
+        }
+    }
     if field_text(&to, "districtId").is_empty() && !field_text(&from, "districtId").is_empty() {
         let v = field(&from, "districtId").clone();
         set_field(&mut to, "districtId", v);

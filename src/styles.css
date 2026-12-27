@@ -2176,6 +2176,59 @@ a {
 .list-item.on {
   background: var(--accent-soft);
 }
+.list-item.addr-item {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: default;
+}
+.addr-item.picked {
+  background: var(--accent-soft);
+}
+.addr-item .addr-check {
+  margin-top: 3px;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+.addr-item .addr-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.merge-opts {
+  max-height: 55vh;
+  overflow-y: auto;
+}
+.merge-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.merge-opt:hover {
+  background: var(--surface-2);
+}
+.merge-opt.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.merge-opt input {
+  margin-top: 3px;
+  flex: none;
+}
 .list-item .ttl {
   font-size: 13.5px;
   font-weight: 700;
