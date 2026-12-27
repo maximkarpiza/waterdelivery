@@ -1,0 +1,388 @@
+/* Дополнительные стили компонентов (общие и десктоп) */
+
+/* мобильная адаптация экрана входа (Android / узкие окна) */
+@media (max-width: 860px) {
+  .auth {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .auth-art {
+    display: none;
+  }
+  .auth-panel {
+    min-height: 100dvh;
+    padding: calc(54px + env(safe-area-inset-top, 0px)) 22px
+      calc(28px + env(safe-area-inset-bottom, 0px));
+    align-items: center;
+  }
+  .auth-panel-top {
+    top: calc(12px + env(safe-area-inset-top, 0px));
+    right: 14px;
+  }
+  .auth-card {
+    width: min(420px, 100%);
+  }
+  .auth-card h2 {
+    font-size: 25px;
+  }
+  .auth-card .input {
+    height: 46px;
+    font-size: 16px;
+    border-radius: 13px;
+  }
+  .auth-card .seg > button {
+    height: 38px;
+    font-size: 14px;
+  }
+  .auth-card .btn.lg {
+    height: 48px;
+    font-size: 15px;
+    border-radius: 13px;
+  }
+}
+
+.boot-screen {
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+  padding: 24px;
+}
+.boot-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  max-width: 340px;
+}
+.boot-title {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.boot-text {
+  font-size: 13.5px;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.page-fill {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.page-fill > * {
+  flex: 1;
+  min-height: 0;
+}
+
+/* кнопка «передать» на карточке канбана */
+.kcard-foot .kcard-transfer {
+  margin-left: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  opacity: 0;
+  transition:
+    opacity 0.12s ease,
+    background 0.12s ease;
+}
+.kcard:hover .kcard-transfer,
+.kcard.sel .kcard-transfer,
+.kcard-transfer:focus-visible {
+  opacity: 1;
+}
+.kcard-transfer:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* форма заказа */
+.order-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.order-form-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+.quick-dates {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.date-btn {
+  position: relative;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.date-btn input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}
+.input-with-clear {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.input-with-clear .input {
+  padding-right: 32px;
+}
+.input-clear {
+  position: absolute;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.input-clear:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+.last-call {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.order-form .form-section {
+  background: var(--surface);
+}
+.contact-head {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  padding: 0;
+}
+.order-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  line-height: 1.5;
+}
+.order-facts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.contact-nonclient {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--line-2);
+  background: var(--surface-2);
+}
+.m-form-section {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  background: var(--surface);
+}
+.m-form-section .m-fs-title {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+/* планировщик маршрутов */
+.route-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.route-no {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.route-no.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.route-pin-wrap {
+  background: transparent;
+  border: 0;
+}
+.route-pin {
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 800;
+  box-shadow:
+    0 2px 8px rgba(8, 26, 42, 0.35),
+    0 0 0 2px rgba(255, 255, 255, 0.92);
+  font-family: var(--font);
+}
+.leaflet-tooltip {
+  font-family: var(--font);
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+/* отчёты */
+.report-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 190px;
+  padding: 6px 2px 0;
+  overflow-x: auto;
+}
+.report-bar-wrap {
+  flex: 1;
+  min-width: 26px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.report-bar-val {
+  height: 14px;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.report-bar-track {
+  flex: 1;
+  width: 100%;
+  max-width: 38px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--surface-2);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.report-bar {
+  width: 100%;
+  background: var(--accent);
+  border-radius: 8px 8px 0 0;
+  min-height: 4px;
+  transition: height 0.3s ease;
+}
+.report-bar.zero {
+  background: var(--line);
+}
+.report-bar-label {
+  white-space: nowrap;
+  font-size: 10.5px;
+}
+.share-track {
+  flex: 1;
+  height: 7px;
+  min-width: 60px;
+  border-radius: 99px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.share-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+}
+
+/* сотрудники */
+.staff-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 12px;
+}
+.staff-card {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+}
+.staff-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+.staff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+}
+
+/* настройки */
+.settings-page {
+  max-width: 1280px;
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.tariff-row {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1.3fr 34px;
+  gap: 6px;
+  align-items: center;
+}
+.progress-track {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+@media (max-width: 900px) {
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
+}

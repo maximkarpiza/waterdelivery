@@ -1,0 +1,32 @@
+[package]
+name = "waterdelivery"
+version = "1.0.0"
+description = "WaterDelivery — доставка воды: диспетчер, курьер, склад"
+edition = "2021"
+
+[lib]
+name = "waterdelivery_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rand = "0.8"
+url = "2"
+fnv = "1"
+log = "0.4"
+wd-routing = { path = "../crates/routing" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+
+# Профили сборки заданы в корневом Cargo.toml воркспейса.

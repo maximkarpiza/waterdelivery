@@ -1,0 +1,664 @@
+import React, { useMemo, useState } from "react";
+import {
+  Building2,
+  Check,
+  GitMerge,
+  MapPin,
+  Pencil,
+  Phone,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
+import type { Address, Snapshot } from "../api";
+import { normAddr, phoneKey10, fmtDateTime } from "../logic";
+import { useStore } from "../store";
+import { Alert, Empty, Field, Modal, Select, WaitDots } from "../ui";
+
+function splitList(s: string): string[] {
+  return s
+    .split(/[\n,;]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+export function AddressesPage() {
+  const st = useStore();
+  const snap = st.snap as Snapshot;
+  const addresses = useMemo(
+    () => (snap.addresses || []).filter((a) => !a.deleted),
+    [snap.addresses],
+  );
+  const districts = useMemo(
+    () => (snap.districts || []).filter((d) => !d.deleted),
+    [snap.districts],
+  );
+  const orders = useMemo(
+    () => (snap.orders || []).filter((o) => !o.deleted),
+    [snap.orders],
+  );
+
+  const [search, setSearch] = useState("");
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState<Record<string, any>>({});
+  const [busy, setBusy] = useState(false);
+  const [dupOpen, setDupOpen] = useState(false);
+  const [districtsOpen, setDistrictsOpen] = useState(false);
+  const [mergeTarget, setMergeTarget] = useState<string>("");
+
+  const filtered = useMemo(() => {
+    const q = normAddr(search);
+    return addresses
+      .filter((a) => {
+        if (!q) return true;
+        return normAddr(
+          [
+            a.canonical,
+            ...(a.phones || []),
+            ...(a.aliases || []),
+            a.notes || "",
+          ].join(" "),
+        ).includes(q);
+      })
+      .slice()
+      .sort((a, b) => a.canonical.localeCompare(b.canonical, "ru"));
+  }, [addresses, search]);
+
+  const selected = addresses.find((a) => a.id === selectedId) || null;
+
+  const openAddress = (a: Address) => {
+    setCreating(false);
+    setSelectedId(a.id);
+    setMergeTarget("");
+    setForm({
+      canonical: a.canonical || "",
+      phones: (a.phones || []).join("\n"),
+      aliases: (a.aliases || []).join("\n"),
+      districtId: a.districtId || "",
+      pricePerBottle: a.pricePerBottle != null ? String(a.pricePerBottle) : "",
+      isOrg: !!a.isOrg,
+      notes: a.notes || "",
+    });
+  };
+
+  const openNew = () => {
+    setCreating(true);
+    setSelectedId("");
+    setMergeTarget("");
+    setForm({
+      canonical: "",
+      phones: "",
+      aliases: "",
+      districtId: "",
+      pricePerBottle: "",
+      isOrg: false,
+      notes: "",
+    });
+  };
+
+  const cancelEdit = () => {
+    setCreating(false);
+    setSelectedId("");
+  };
+
+  const save = async () => {
+    const canonical = String(form.canonical || "").trim();
+    if (!canonical) {
+      st.toast("Укажите адрес");
+      return;
+    }
+    setBusy(true);
+    try {
+      const data: Record<string, any> = {
+        ...(selected || {}),
+        canonical,
+        phones: splitList(String(form.phones || "")),
+        aliases: splitList(String(form.aliases || "")),
+        districtId: String(form.districtId || ""),
+        pricePerBottle:
+          String(form.pricePerBottle || "").trim() === ""
+            ? null
+            : Number(form.pricePerBottle),
+        isOrg: !!form.isOrg,
+        notes: String(form.notes || ""),
+        updatedAt: Date.now(),
+      };
+      if (selected) data.id = selected.id;
+      else {
+        data.id = `a-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+        data.defaults = {};
+      }
+      await st.mutate("address", data);
+      st.toast(selected ? "Адрес сохранён" : "Адрес создан");
+      setCreating(false);
+      setSelectedId(data.id);
+    } catch {
+      st.toast("Не удалось сохранить адрес");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeAddress = async (a: Address) => {
+    const ok = await st.confirm({
+      title: `Удалить адрес «${a.canonical}»?`,
+      text: "Адрес будет помечен удалённым. Уже созданные заказы останутся со своим текстом адреса.",
+      okLabel: "Удалить",
+      danger: true,
+    });
+    if (!ok) return;
+    await st.mutate("address", { ...a, deleted: true, updatedAt: Date.now() });
+    st.toast("Адрес удалён");
+    setSelectedId("");
+  };
+
+  const mergeFromInto = async (from: Address, to: Address) => {
+    const ok = await st.confirm({
+      title: "Объединить адреса?",
+      text: `«${from.canonical}» → «${to.canonical}». Заказы старого адреса перейдут на новый, телефоны и синонимы объединятся, старый адрес станет удалённым.`,
+      okLabel: "Объединить",
+    });
+    if (!ok) return;
+    await st.mutate("address_merge", {
+      fromId: from.id,
+      toId: to.id,
+      updatedAt: Date.now(),
+    });
+    st.toast("Адреса объединены");
+    if (mergeTarget) setMergeTarget("");
+    if (selectedId === from.id) {
+      setSelectedId(to.id);
+      openAddress({ ...to });
+    }
+  };
+
+  const duplicatePairs = useMemo(() => {
+    const pairs: { a: Address; b: Address; reason: string }[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < addresses.length; i++) {
+      for (let j = i + 1; j < addresses.length; j++) {
+        const a = addresses[i];
+        const b = addresses[j];
+        let reason = "";
+        if (
+          normAddr(a.canonical) &&
+          normAddr(a.canonical) === normAddr(b.canonical)
+        )
+          reason = "одинаковый адрес";
+        else {
+          const pa = new Set(
+            (a.phones || []).map(phoneKey10).filter((x) => x.length >= 7),
+          );
+          const shared = (b.phones || []).some((p) => pa.has(phoneKey10(p)));
+          if (shared) reason = "общий телефон";
+        }
+        if (reason) {
+          const key = [a.id, b.id].sort().join("|");
+          if (!seen.has(key)) {
+            seen.add(key);
+            pairs.push({ a, b, reason });
+          }
+        }
+      }
+    }
+    return pairs;
+  }, [addresses]);
+
+  const ordersCountFor = (a: Address): number => {
+    const key = normAddr(a.canonical);
+    return orders.filter(
+      (o) =>
+        (o.addressId && o.addressId === a.id) ||
+        (!!key && normAddr(o.addressText) === key),
+    ).length;
+  };
+
+  const addDistrict = async (name: string) => {
+    const n = name.trim();
+    if (!n) return;
+    await st.mutate("district", {
+      id: `d-${Math.random().toString(36).slice(2, 10)}`,
+      name: n,
+      updatedAt: Date.now(),
+    });
+  };
+
+  const renameDistrict = async (id: string, name: string) => {
+    const n = name.trim();
+    if (!n) return;
+    await st.mutate("district", { id, name: n, updatedAt: Date.now() });
+  };
+
+  const deleteDistrict = async (id: string, name: string) => {
+    const ok = await st.confirm({
+      title: `Удалить район «${name}»?`,
+      text: "Адреса и заказы с этим районом останутся, но район больше не будет предлагаться в списках.",
+      okLabel: "Удалить",
+      danger: true,
+    });
+    if (!ok) return;
+    await st.mutate("district", {
+      id,
+      name,
+      deleted: true,
+      updatedAt: Date.now(),
+    });
+  };
+
+  return (
+    <div className="col gap12" style={{ height: "100%" }}>
+      <div className="toolbar">
+        <div className="input-wrap" style={{ width: 320 }}>
+          <Search size={16} />
+          <input
+            className="input"
+            placeholder="Поиск по адресу, телефону, синониму"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+        <span className="spacer" />
+        {duplicatePairs.length > 0 && (
+          <button className="btn outline" onClick={() => setDupOpen(true)}>
+            <GitMerge size={15} /> Возможные дубли{" "}
+            <span className="badge warn">{duplicatePairs.length}</span>
+          </button>
+        )}
+        <button className="btn outline" onClick={() => setDistrictsOpen(true)}>
+          <MapPin size={15} /> Районы
+        </button>
+        <button className="btn primary" onClick={openNew}>
+          <Plus size={16} /> Новый адрес
+        </button>
+      </div>
+
+      <div className="split-2" style={{ flex: 1, minHeight: 0 }}>
+        <div
+          className="card"
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            maxHeight: "100%",
+          }}
+        >
+          <div
+            className="row between"
+            style={{
+              padding: "11px 14px",
+              borderBottom: "1px solid var(--line)",
+            }}
+          >
+            <span className="strong">Адреса</span>
+            <span className="small dim">{filtered.length}</span>
+          </div>
+          <div className="list" style={{ flex: 1 }}>
+            {filtered.length === 0 && (
+              <Empty
+                icon={<MapPin size={20} />}
+                title="Адресов нет"
+                text="Измените поиск или добавьте новый адрес."
+              />
+            )}
+            {filtered.map((a) => {
+              const dn =
+                districts.find((d) => d.id === a.districtId)?.name || "";
+              return (
+                <button
+                  key={a.id}
+                  className={`list-item ${a.id === selectedId ? "on" : ""}`}
+                  onClick={() => openAddress(a)}
+                >
+                  <span className="row between gap8">
+                    <span className="ttl">{a.canonical}</span>
+                    {a.isOrg && (
+                      <Building2
+                        size={14}
+                        style={{ color: "var(--ink-3)", flex: "none" }}
+                      />
+                    )}
+                  </span>
+                  <span className="sub row gap8 wrap">
+                    {dn && <span>{dn}</span>}
+                    {a.phones?.[0] && (
+                      <span className="row gap4">
+                        <Phone size={11} /> {a.phones[0]}
+                      </span>
+                    )}
+                    <span>{ordersCountFor(a)} зак.</span>
+                    {a.pricePerBottle != null && (
+                      <span>{a.pricePerBottle} ₽/бут</span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="card" style={{ padding: 18, minHeight: 320 }}>
+          {!creating && !selected && (
+            <Empty
+              icon={<Pencil size={20} />}
+              title="Выберите адрес"
+              text="Слева — список адресов. Выберите адрес, чтобы отредактировать его, или создайте новый."
+            />
+          )}
+          {(creating || selected) && (
+            <div className="col gap12">
+              <div className="row between gap8">
+                <div className="panel-title">
+                  {creating ? "Новый адрес" : "Карточка адреса"}
+                </div>
+                <div className="row gap6">
+                  {!creating && selected && (
+                    <button
+                      className="btn sm danger"
+                      onClick={() => void removeAddress(selected)}
+                    >
+                      <Trash2 size={14} /> Удалить
+                    </button>
+                  )}
+                  <button className="btn sm outline" onClick={cancelEdit}>
+                    Отмена
+                  </button>
+                  <button
+                    className="btn sm primary"
+                    onClick={() => void save()}
+                    disabled={busy}
+                  >
+                    {busy ? <WaitDots /> : <Check size={14} />} Сохранить
+                  </button>
+                </div>
+              </div>
+              <div className="form-grid">
+                <Field label="Адрес (канонический)" className="span2">
+                  <input
+                    className="input"
+                    value={form.canonical || ""}
+                    onChange={(e) =>
+                      setForm({ ...form, canonical: e.target.value })
+                    }
+                    placeholder="Улица, дом, квартира"
+                  />
+                </Field>
+                <Field
+                  label="Телефоны"
+                  hint="По одному в строке или через запятую"
+                >
+                  <textarea
+                    className="textarea"
+                    rows={3}
+                    value={form.phones || ""}
+                    onChange={(e) =>
+                      setForm({ ...form, phones: e.target.value })
+                    }
+                    placeholder="+7 999 000-00-00"
+                  />
+                </Field>
+                <Field
+                  label="Синонимы адреса"
+                  hint="Другие написания, по которым узнаём адрес в звонках и подсказках"
+                >
+                  <textarea
+                    className="textarea"
+                    rows={3}
+                    value={form.aliases || ""}
+                    onChange={(e) =>
+                      setForm({ ...form, aliases: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field label="Район">
+                  <Select
+                    value={String(form.districtId || "")}
+                    options={[
+                      { value: "", label: "— не выбран —" },
+                      ...districts.map((d) => ({ value: d.id, label: d.name })),
+                    ]}
+                    onChange={(v) => setForm({ ...form, districtId: v })}
+                  />
+                </Field>
+                <Field
+                  label="Цена за бутыль, ₽"
+                  hint="Пусто — по тарифу. Индивидуальная цена важнее тарифа."
+                >
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    value={form.pricePerBottle || ""}
+                    onChange={(e) =>
+                      setForm({ ...form, pricePerBottle: e.target.value })
+                    }
+                    placeholder="По тарифу"
+                  />
+                </Field>
+                <Field label="Примечание адреса" className="span2">
+                  <textarea
+                    className="textarea"
+                    rows={2}
+                    value={form.notes || ""}
+                    onChange={(e) =>
+                      setForm({ ...form, notes: e.target.value })
+                    }
+                    placeholder="Например: шлагбаум, звонить за час"
+                  />
+                </Field>
+              </div>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={!!form.isOrg}
+                  onChange={(e) =>
+                    setForm({ ...form, isOrg: e.target.checked })
+                  }
+                />
+                Организация (приоритет в авто-маршруте)
+              </label>
+
+              {!creating && selected && (
+                <>
+                  <hr className="hr" />
+                  <div className="row gap8 wrap">
+                    <div className="grow">
+                      <div className="strong small">
+                        Объединить дубль с этим адресом
+                      </div>
+                      <div className="hint">
+                        Выберите лишний адрес — его заказы перейдут сюда, а сам
+                        он станет удалённым.
+                      </div>
+                    </div>
+                    <div style={{ width: 240 }}>
+                      <Select
+                        value={mergeTarget}
+                        placeholder="Выберите адрес-дубль"
+                        options={addresses
+                          .filter((a) => a.id !== selected.id)
+                          .map((a) => ({ value: a.id, label: a.canonical }))}
+                        onChange={setMergeTarget}
+                      />
+                    </div>
+                    <button
+                      className="btn outline"
+                      disabled={!mergeTarget}
+                      onClick={() => {
+                        const from = addresses.find(
+                          (a) => a.id === mergeTarget,
+                        );
+                        if (from) void mergeFromInto(from, selected);
+                      }}
+                    >
+                      <GitMerge size={15} /> Объединить
+                    </button>
+                  </div>
+                  <div className="small dim">
+                    Заказов: {ordersCountFor(selected)} · Обновлён:{" "}
+                    {fmtDateTime(selected.updatedAt)} · Известные данные для
+                    формы заказа (defaults):{" "}
+                    {selected.defaults &&
+                    Object.keys(selected.defaults).length > 0
+                      ? "сохранены"
+                      : "ещё не накоплены"}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {dupOpen && (
+        <Modal
+          title="Возможные дубли адресов"
+          sub="Одинаковый адрес или общий телефон. Объединяйте осторожно: заказы старого адреса перейдут на новый."
+          onClose={() => setDupOpen(false)}
+          size="lg"
+        >
+          {duplicatePairs.length === 0 ? (
+            <Empty title="Дублей не найдено" />
+          ) : (
+            <div className="col gap8">
+              {duplicatePairs.map((p, i) => (
+                <div
+                  key={i}
+                  className="row gap8 wrap"
+                  style={{
+                    border: "1px solid var(--line)",
+                    borderRadius: 12,
+                    padding: 10,
+                  }}
+                >
+                  <div className="grow">
+                    <div className="strong">{p.a.canonical}</div>
+                    <div className="small dim">{p.b.canonical}</div>
+                    <div className="small" style={{ color: "var(--warn)" }}>
+                      {p.reason}
+                    </div>
+                  </div>
+                  <button
+                    className="btn sm outline"
+                    onClick={() => void mergeFromInto(p.a, p.b)}
+                  >
+                    {p.b.canonical.slice(0, 18)} ← {p.a.canonical.slice(0, 14)}
+                  </button>
+                  <button
+                    className="btn sm outline"
+                    onClick={() => void mergeFromInto(p.b, p.a)}
+                  >
+                    {p.a.canonical.slice(0, 18)} ← {p.b.canonical.slice(0, 14)}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {districtsOpen && (
+        <DistrictsModal
+          onClose={() => setDistrictsOpen(false)}
+          districts={districts}
+          onAdd={addDistrict}
+          onRename={renameDistrict}
+          onDelete={deleteDistrict}
+        />
+      )}
+    </div>
+  );
+}
+
+function DistrictsModal({
+  onClose,
+  districts,
+  onAdd,
+  onRename,
+  onDelete,
+}: {
+  onClose: () => void;
+  districts: { id: string; name: string }[];
+  onAdd: (name: string) => void | Promise<void>;
+  onRename: (id: string, name: string) => void | Promise<void>;
+  onDelete: (id: string, name: string) => void | Promise<void>;
+}) {
+  const [newName, setNewName] = useState("");
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  return (
+    <Modal
+      title="Районы"
+      sub="Районы используются в канбане, фильтрах, отчётах и списках формы заказа"
+      onClose={onClose}
+      size="sm"
+    >
+      <div className="col gap8">
+        <div className="row gap6">
+          <input
+            className="input grow"
+            placeholder="Название нового района"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && newName.trim()) {
+                void onAdd(newName);
+                setNewName("");
+              }
+            }}
+          />
+          <button
+            className="btn primary"
+            disabled={!newName.trim()}
+            onClick={() => {
+              void onAdd(newName);
+              setNewName("");
+            }}
+          >
+            <Plus size={15} /> Добавить
+          </button>
+        </div>
+        <div className="col gap6">
+          {districts.length === 0 && (
+            <Empty title="Районов нет" text="Добавьте первый район." />
+          )}
+          {districts.map((d) => {
+            const val = edits[d.id] ?? d.name;
+            const dirty = val.trim() !== d.name && val.trim().length > 0;
+            return (
+              <div key={d.id} className="row gap6">
+                <input
+                  className="input sm grow"
+                  value={val}
+                  onChange={(e) =>
+                    setEdits({ ...edits, [d.id]: e.target.value })
+                  }
+                />
+                {dirty && (
+                  <button
+                    className="btn sm primary"
+                    onClick={() => {
+                      void onRename(d.id, val);
+                      setEdits((prev) => {
+                        const next = { ...prev };
+                        delete next[d.id];
+                        return next;
+                      });
+                    }}
+                  >
+                    <Check size={14} />
+                  </button>
+                )}
+                <button
+                  className="iconbtn"
+                  title="Удалить район"
+                  onClick={() => void onDelete(d.id, d.name)}
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </Modal>
+  );
+}

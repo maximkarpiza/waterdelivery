@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/routing", "src-tauri"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+
+[profile.dev]
+strip = "debuginfo"
+
+[profile.release]
+opt-level = "s"
+lto = false
+codegen-units = 16
+strip = true

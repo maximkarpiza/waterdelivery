@@ -1,0 +1,28 @@
+# Node / frontend
+node_modules/
+dist/
+*.log
+
+# Rust / Tauri
+/target/
+src-tauri/target/
+src-tauri/src/db_url_local.rs
+src-tauri/gen/schemas/
+
+# Android: исходники src-tauri/gen/android коммитятся, артефакты сборки — нет
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/build/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/local.properties
+src-tauri/gen/android/.idea/
+src-tauri/gen/android/app/src/main/jniLibs/
+src-tauri/gen/android/app/src/main/assets/
+src-tauri/gen/android/app/src/main/java/ru/ordercontrol/waterdelivery/generated/
+src-tauri/gen/android/app/tauri.properties
+src-tauri/gen/android/app/tauri.build.gradle.kts
+src-tauri/gen/android/app/proguard-tauri.pro
+src-tauri/gen/android/tauri.settings.gradle
+
+# Локальные артефакты
+bin/
+.DS_Store

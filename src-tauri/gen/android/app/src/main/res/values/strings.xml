@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">"WaterDelivery"</string>
+    <string name="main_activity_title">"WaterDelivery"</string>
+
+    <string name="widget_orders_description">Мои заказы</string>
+    <string name="widget_unprocessed_description">Звонки за сегодня</string>
+    <string name="widget_unprocessed_label">Звонки</string>
+    <string name="widget_zero">0</string>
+    <string name="widget_all_done">Всё доставлено</string>
+    <string name="widget_waiting_one">Жду один заказ</string>
+    <string name="widget_waiting_few">Жду пару заказов</string>
+    <string name="widget_waiting_many">Много жду заказов</string>
+    <string name="widget_answered">Взял %1$d</string>
+    <string name="widget_missed">Не взял %1$d</string>
+</resources>
