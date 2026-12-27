@@ -10,7 +10,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import type { Address, Snapshot } from "../api";
+import type { Address, Mutation, Snapshot } from "../api";
 import { normAddr, phoneKey10, fmtDateTime } from "../logic";
 import { useStore } from "../store";
 import { Alert, Empty, Field, Modal, Select, WaitDots } from "../ui";
@@ -47,6 +47,7 @@ export function AddressesPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [mergeOpen, setMergeOpen] = useState(false);
   const [mergePrimary, setMergePrimary] = useState("");
+  const [mergeCanonical, setMergeCanonical] = useState("");
   const togglePick = (id: string, on: boolean) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -203,7 +204,9 @@ export function AddressesPage() {
   const openMergeSelected = () => {
     const ids = Array.from(selectedIds);
     if (ids.length < 2) return;
+    const first = addresses.find((a) => a.id === ids[0]);
     setMergePrimary(ids[0]);
+    setMergeCanonical(first?.canonical || "");
     setMergeOpen(true);
   };
 
@@ -214,6 +217,11 @@ export function AddressesPage() {
     if (!primary) return;
     const fromIds = ids.filter((id) => id !== primaryId);
     if (!fromIds.length) return;
+    const canonical = mergeCanonical.trim();
+    if (!canonical) {
+      st.toast("Укажите правильный адрес основного адреса");
+      return;
+    }
     setBusy(true);
     try {
       const subset = ids
@@ -221,17 +229,33 @@ export function AddressesPage() {
         .filter(Boolean) as Address[];
       const primaryPhone = lastCalledPhone(subset);
       const now = Date.now();
-      const state = await st.mutateBatch(
-        fromIds.map((fromId, i) => ({
+      const items: Mutation[] = [];
+      if (canonical !== String(primary.canonical || "").trim()) {
+        const oldAliases = (primary.aliases || []).filter(
+          (x) => normAddr(x) !== normAddr(canonical),
+        );
+        const oldCanon = String(primary.canonical || "").trim();
+        const aliases =
+          oldCanon && normAddr(oldCanon) !== normAddr(canonical)
+            ? Array.from(new Set([...oldAliases, oldCanon]))
+            : oldAliases;
+        items.push({
+          entity: "address",
+          data: { ...primary, canonical, aliases, updatedAt: now },
+        });
+      }
+      fromIds.forEach((fromId, i) => {
+        items.push({
           entity: "address_merge",
           data: {
             fromId,
             toId: primaryId,
             primaryPhone,
-            updatedAt: now + i,
+            updatedAt: now + 1 + i,
           },
-        })),
-      );
+        });
+      });
+      const state = await st.mutateBatch(items);
       if (state?.lastError) {
         st.toast(state.lastError);
         return;
@@ -240,7 +264,10 @@ export function AddressesPage() {
       setSelectedIds(new Set());
       setMergeOpen(false);
       setSelectedId(primaryId);
-      openAddress(primary);
+      const fresh = (state?.snapshot?.addresses || []).find(
+        (x) => x.id === primaryId,
+      );
+      openAddress(fresh || { ...primary, canonical });
     } catch {
       st.toast("Не удалось объединить адреса");
     } finally {
@@ -505,6 +532,14 @@ export function AddressesPage() {
                       {a.pricePerBottle != null && (
                         <span>{a.pricePerBottle} ₽/бут</span>
                       )}
+                      {a.aliases && a.aliases.length > 0 && (
+                        <span>
+                          синонимы: {a.aliases.slice(0, 3).join(", ")}
+                          {a.aliases.length > 3
+                            ? ` +${a.aliases.length - 3}`
+                            : ""}
+                        </span>
+                      )}
                     </span>
                   </button>
                 </div>
@@ -730,7 +765,10 @@ export function AddressesPage() {
                     type="radio"
                     name="merge-primary"
                     checked={on}
-                    onChange={() => setMergePrimary(id)}
+                    onChange={() => {
+                      setMergePrimary(id);
+                      setMergeCanonical(a.canonical || "");
+                    }}
                   />
                   <div className="grow">
                     <div className="strong">{a.canonical}</div>
@@ -748,6 +786,19 @@ export function AddressesPage() {
                 </label>
               );
             })}
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <Field
+              label="Правильный адрес (основной)"
+              hint="Можно исправить вручную: это написание увидят заказы и сотрудники; прежние написания станут синонимами"
+            >
+              <input
+                className="input"
+                value={mergeCanonical}
+                onChange={(e) => setMergeCanonical(e.target.value)}
+                placeholder="Улица, дом, квартира"
+              />
+            </Field>
           </div>
         </Modal>
       )}
