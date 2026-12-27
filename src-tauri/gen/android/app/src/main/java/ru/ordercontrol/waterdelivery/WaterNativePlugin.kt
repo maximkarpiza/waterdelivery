@@ -29,6 +29,7 @@ import ru.ordercontrol.waterdelivery.update.ApkInstaller
 import ru.ordercontrol.waterdelivery.update.UpdateInfo
 import ru.ordercontrol.waterdelivery.update.UpdateManager
 import ru.ordercontrol.waterdelivery.widget.WidgetRefresh
+import java.io.File
 import java.io.IOException
 
 class NotifyArgs {
@@ -65,6 +66,10 @@ class LimitArgs {
 
 class IdArgs {
     var id: Long? = null
+}
+
+class ApkPathArgs {
+    var apkPath: String? = null
 }
 
 class ThemeArgs {
@@ -279,12 +284,35 @@ class WaterNativePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun openInstallPermission(invoke: Invoke) {
-        try {
-            ApkInstaller.openInstallPermission(context)
-            resolveOnMain(invoke, jsonOf("ok" to true))
-        } catch (e: Exception) {
-            resolveOnMain(invoke, jsonOf("ok" to false, "error" to (e.message ?: "Не удалось открыть настройки")))
+        val run = Runnable {
+            val ok = try {
+                ApkInstaller.openInstallPermission(activity)
+            } catch (_: Exception) {
+                false
+            }
+            resolveOnMain(
+                invoke,
+                if (ok) jsonOf("ok" to true)
+                else jsonOf("ok" to false, "error" to "Не удалось открыть настройки разрешения"),
+            )
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) run.run() else activity.runOnUiThread(run)
+    }
+
+    @Command
+    fun installDownloadedApk(invoke: Invoke) {
+        val args = runCatching { invoke.parseArgs(ApkPathArgs::class.java) }.getOrNull()
+        val path = args?.apkPath.orEmpty()
+        if (path.isBlank()) {
+            resolveOnMain(invoke, jsonOf("ok" to false, "error" to "Нет файла обновления"))
+            return
+        }
+        val ok = ApkInstaller.install(activity, File(path), skipPermissionCheck = true)
+        resolveOnMain(
+            invoke,
+            if (ok) jsonOf("ok" to true)
+            else jsonOf("ok" to false, "error" to "Системный установщик не открылся"),
+        )
     }
 
     @Command

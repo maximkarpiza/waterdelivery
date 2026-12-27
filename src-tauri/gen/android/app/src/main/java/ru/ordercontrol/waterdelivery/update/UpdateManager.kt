@@ -378,14 +378,26 @@ object ApkInstaller {
             true
         }
 
-    fun openInstallPermission(context: Context) {
-        val intent = Intent(
-            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-            Uri.parse("package:${context.packageName}"),
-        ).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun openInstallPermission(context: Context): Boolean {
+        val pkgUri = Uri.parse("package:${context.packageName}")
+        val candidates = listOf(
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkgUri),
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri),
+            Intent(Settings.ACTION_SECURITY_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (base in candidates) {
+            val intent = Intent(base).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                if (intent.resolveActivity(context.packageManager) == null) continue
+                context.startActivity(intent)
+                return true
+            } catch (_: Exception) {
+                continue
+            }
         }
-        context.startActivity(intent)
+        return false
     }
 
     /**
@@ -393,9 +405,9 @@ object ApkInstaller {
      * запуск из applicationContext/фонового потока на Android 10+ может
      * «стартовать» интент без видимого диалога установки.
      */
-    fun install(activity: Activity, apk: File): Boolean {
+    fun install(activity: Activity, apk: File, skipPermissionCheck: Boolean = false): Boolean {
         if (!apk.isFile) return false
-        if (!canInstall(activity)) return false
+        if (!skipPermissionCheck && !canInstall(activity)) return false
         val uri = try {
             FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", apk)
         } catch (_: Exception) {

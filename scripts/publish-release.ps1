@@ -1,7 +1,7 @@
 # Публикация релиза WaterDelivery в GitHub (Windows-установщик + Android APK).
 # Требует gh (GitHub CLI) с выполненным `gh auth login`.
 param(
-    [string]$Version = "1.0.1",
+    [string]$Version = "1.0.2",
     [string]$Setup = "target\release\bundle\nsis\WaterDelivery_${Version}_x64-setup.exe",
     [string]$Apk = "bin\WaterDelivery-${Version}.apk"
 )

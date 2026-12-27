@@ -64,6 +64,11 @@
 - В APK 1.0.0 попали шаблонные иконки Tauri (в `gen/android/.../res` не были скопированы фирменные иконки из Go-версии). В 1.0.1 возвращены фирменные иконки: adaptive `mipmap-anydpi-v26/ic_launcher*.xml` + `drawable/ic_launcher_bg.xml` (петрольный градиент) + `ic_launcher*.png` во всех плотностях; шаблонные `drawable/ic_launcher_background.xml` и `drawable-v24/ic_launcher_foreground.xml` удалены.
 - `scripts/sync-android.ps1` теперь копирует иконки при синхронизации из Go-версии. `versionCode` 1000001, подпись прежняя (Android Debug).
 
+## 1.0.2 (27.12.2026)
+
+- Исправлено открытие настроек разрешения «Установка неизвестных приложений» при самообновлении Android: `ApkInstaller.openInstallPermission` теперь вызывается на UI-потоке из Activity и перебирает интенты (`ACTION_MANAGE_UNKNOWN_APP_SOURCES` с пакетом → без пакета → `ACTION_APPLICATION_DETAILS_SETTINGS` → `ACTION_SECURITY_SETTINGS` → `ACTION_SETTINGS`). Если настройки не открылись, запускается системный установщик (он сам показывает окно разрешения). Ошибка открытия настроек больше не проглатывается — показывается подсказка.
+- Новая нативная команда `installDownloadedApk` для запасного запуска установщика. `scripts/sync-android.ps1` берёт `UpdateManager.kt` из Go-архива (правка продублирована там).
+
 ## Осознанные отличия от Go v0.2.81
 
 - Визуальный язык полностью новый (см. `design.md`); название в интерфейсе — «Водовоз», процесс/установщик и `applicationId` — прежние (`WaterDelivery`, `ru.ordercontrol.waterdelivery`).

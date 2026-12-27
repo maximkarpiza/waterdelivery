@@ -835,9 +835,23 @@ export function MobileApp() {
     });
     if (res?.ok) return true;
     if (res?.status === "install_permission_required") {
-      await nativeCall("openInstallPermission", {}).catch(() => undefined);
+      const opened = await nativeCall<any>("openInstallPermission", {}).catch(
+        () => null,
+      );
+      if (opened?.ok) {
+        throw new Error(
+          "Разрешите установку из этого приложения в настройках и повторите",
+        );
+      }
+      const fallback = res?.apkPath
+        ? await nativeCall<any>("installDownloadedApk", {
+            apkPath: res.apkPath,
+          }).catch(() => null)
+        : null;
       throw new Error(
-        "Разрешите установку из этого приложения в настройках и повторите",
+        fallback?.ok
+          ? "В системном окне разрешите установку из этого приложения и повторите"
+          : "Не удалось открыть настройки. Разрешите установку вручную: Настройки → Приложения → WaterDelivery → Установка неизвестных приложений",
       );
     }
     throw new Error(res?.error || "Не удалось установить обновление");
