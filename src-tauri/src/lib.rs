@@ -3,6 +3,7 @@ mod bridge;
 mod calls;
 mod client;
 mod cloud;
+mod crypto;
 mod native;
 mod ops;
 mod routesort;

@@ -277,3 +277,11 @@ pub async fn auth_passwords(pool: &PgPool, token: &str) -> Result<Value, CloudEr
         .await
         .map_err(err_from_sqlx)
 }
+
+pub async fn auth_vault(pool: &PgPool, token: &str) -> Result<Value, CloudError> {
+    sqlx::query_scalar::<_, Value>("SELECT api.auth_vault($1)")
+        .bind(token)
+        .fetch_one(pool)
+        .await
+        .map_err(err_from_sqlx)
+}

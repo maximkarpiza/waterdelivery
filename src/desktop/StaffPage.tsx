@@ -92,10 +92,12 @@ export function StaffPage() {
       st.toast("Пароль ещё не загружен — нажмите «Новый пароль»");
       return;
     }
-    const text = `WaterDelivery\nЛогин: ${u.login || ""}\nПароль: ${pw}`;
+    const who =
+      u.id === "u-admin" ? `Логин: ${u.login || "admin"}` : `Имя: ${u.name}`;
+    const text = `WaterDelivery\n${who}\nПароль: ${pw}`;
     try {
       await navigator.clipboard.writeText(text);
-      st.toast("Логин и пароль скопированы");
+      st.toast("Данные для входа скопированы");
     } catch {
       st.toast("Не удалось скопировать");
     }
@@ -207,7 +209,7 @@ export function StaffPage() {
         st.toast("Сотрудник сохранён");
       } else {
         st.toast(
-          `Сотрудник создан. Логин: ${loginValue}, пароль: ${form.password}`,
+          `Сотрудник создан. Вход: ${form.name.trim()}, пароль: ${form.password}`,
         );
       }
       await reloadPasswords();
@@ -300,10 +302,11 @@ export function StaffPage() {
       <div className="alert">
         <ShieldCheck size={16} style={{ flex: "none", marginTop: 1 }} />
         <span>
-          Все сотрудники входят по логину и паролю. Администратор видит логины и
-          пароли сотрудников в этом разделе (новые пароли сохраняются для
-          показа; при входе проверяется bcrypt-хеш). «Сбросить доступ» обнуляет
-          токены сотрудника, чтобы он заново вошёл на всех устройствах.
+          Все сотрудники входят по имени и паролю. Имена и пароли хранятся на
+          устройствах администраторов и синхронизируются между ними в
+          зашифрованном виде; на сервер передаётся только производный ключ.
+          «Сбросить доступ» обнуляет токены сотрудника, чтобы он заново вошёл на
+          всех устройствах.
         </span>
       </div>
 
@@ -333,8 +336,9 @@ export function StaffPage() {
                     ) : null}
                   </div>
                   <div className="small dim">
-                    {u.login ? `логин: ${u.login}` : "без логина"}
-                    {u.id === "u-admin" ? " · главный администратор" : ""}
+                    {u.id === "u-admin"
+                      ? `логин: ${u.login || "admin"} · главный администратор`
+                      : `вход по имени: ${u.name || "—"}`}
                     {u.status
                       ? ` · ${u.status === "approved" ? "активен" : u.status}`
                       : ""}
@@ -484,14 +488,7 @@ export function StaffPage() {
                 label="Имя"
                 hint={
                   st.isAdmin
-                    ? `Логин для входа: ${
-                        form.id
-                          ? form.login || "—"
-                          : makeUniqueLogin(
-                              form.name,
-                              users.map((u) => u.login || ""),
-                            )
-                      } (создаётся автоматически)`
+                    ? `Сотрудник входит по имени «${form.id ? form.name || "—" : form.name.trim() || "…"}» и паролю`
                     : undefined
                 }
               >

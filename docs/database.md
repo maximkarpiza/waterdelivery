@@ -2,7 +2,7 @@
 
 ## Облачная БД
 
-Amvera Managed PostgreSQL 17 (регион `msk1`, база `waterdelivery`), роль клиента `wd_client` — без доступа к таблицам, только `EXECUTE` на функции `api.*` (SECURITY DEFINER, `search_path = app, sync, public, pg_temp`). Миграции `migrations/0001…0014` перенесены из Go-версии без изменений; миграция `0015_missed_calls_passwords.sql` (применена к облаку 27.12.2026) добавляет `sync.users.password_plain`, `app.calls.deleted/resolved_by/resolved_at`, `api.auth_passwords`, `api.calls_ack`, `deleted` в `api.calls_since` и ключ настройки `missed_callback_min`; миграция `0016_visible_passwords_ensure.sql` — `api.auth_passwords` сам генерирует новый пароль аккаунтам с логином, у которых пароль задан до 0015 (`password_plain = '`).
+Amvera Managed PostgreSQL 17 (регион `msk1`, база `waterdelivery`), роль клиента `wd_client` — без доступа к таблицам, только `EXECUTE` на функции `api.*` (SECURITY DEFINER, `search_path = app, sync, public, pg_temp`). Миграции `migrations/0001…0014` перенесены из Go-версии без изменений; миграция `0015_missed_calls_passwords.sql` (применена к облаку 27.12.2026) добавляет `sync.users.password_plain`, `app.calls.deleted/resolved_by/resolved_at`, `api.auth_passwords`, `api.calls_ack`, `deleted` в `api.calls_since` и ключ настройки `missed_callback_min`; миграция `0016_visible_passwords_ensure.sql`; миграции `0017_client_key_vault.sql` (клиентский ключ PBKDF2, `password_enc`/`key_wrap`, `api.auth_vault`) и `0018_fold_login.sql` (`app.fold_login` для кириллицы в `api.auth_login`).
 
 ### Схема `sync` (миграция 0012)
 

@@ -196,12 +196,12 @@ export function AuthScreen() {
           </div>
           <div className="auth-form">
             <label className="field">
-              <span className="label">Логин</span>
+              <span className="label">Имя или логин</span>
               <input
                 className="input"
                 value={login}
                 onChange={(e) => setLogin(e.target.value)}
-                placeholder={mode === "admin" ? "admin" : "Например, sergey"}
+                placeholder={mode === "admin" ? "admin" : "Например, Максим"}
                 autoComplete="username"
                 autoCapitalize="none"
                 autoFocus

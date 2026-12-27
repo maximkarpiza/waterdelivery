@@ -1162,10 +1162,12 @@ export function MobileApp() {
       st.toast("Пароль ещё не загружен — нажмите «Новый пароль»");
       return;
     }
-    const text = `WaterDelivery\nЛогин: ${u.login || ""}\nПароль: ${pw}`;
+    const who =
+      u.id === "u-admin" ? `Логин: ${u.login || "admin"}` : `Имя: ${u.name}`;
+    const text = `WaterDelivery\n${who}\nПароль: ${pw}`;
     try {
       await navigator.clipboard.writeText(text);
-      st.toast("Логин и пароль скопированы");
+      st.toast("Данные для входа скопированы");
     } catch {
       st.toast("Не удалось скопировать");
     }
@@ -2136,10 +2138,9 @@ export function MobileApp() {
                             {Number(u.ratePerBottle)
                               ? ` · ставка ${u.ratePerBottle} ₽`
                               : ""}
-                            {u.login ? ` · ${u.login}` : ""}
                             {u.id === "u-admin"
-                              ? " · главный администратор"
-                              : ""}
+                              ? ` · логин: ${u.login || "admin"}`
+                              : " · вход по имени"}
                           </div>
                           {isAdmin && (
                             <div className="small dim">
@@ -3438,7 +3439,7 @@ function StaffFormSheet({
       st.toast(
         user
           ? "Сотрудник сохранён"
-          : `Сотрудник создан. Логин: ${effectiveLogin}, пароль: ${password}`,
+          : `Сотрудник создан. Вход: ${name.trim()}, пароль: ${password}`,
       );
       if (reloadPasswords) await reloadPasswords();
       onClose();
@@ -3476,7 +3477,7 @@ function StaffFormSheet({
               label="Имя"
               hint={
                 isAdmin
-                  ? `Логин для входа: ${effectiveLogin || "—"} (создаётся автоматически)`
+                  ? `Сотрудник входит по имени «${name.trim() || "…"}» и паролю`
                   : undefined
               }
             >

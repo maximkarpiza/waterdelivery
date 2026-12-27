@@ -40,6 +40,7 @@ pub struct Client {
     pub pool: Option<(String, PgPool)>,
     pub app: Option<AppHandle>,
     pub routesort: Option<crate::routesort::RouteSort>,
+    pub org_key: Option<[u8; 32]>,
 }
 
 impl Client {
@@ -73,6 +74,7 @@ impl Client {
             pool: None,
             app,
             routesort,
+            org_key: None,
         })
     }
 
@@ -282,6 +284,8 @@ impl Client {
         if msg.contains("требуется авторизация") {
             self.cfg.token.clear();
             self.save_config();
+            self.org_key = None;
+            store::kv_delete(&self.db_path, &["authKey"]);
             self.last_err = "доступ отозван или устарел, войдите заново".into();
         }
         err.clone()
@@ -489,6 +493,10 @@ impl Client {
             self.last_err = "нет доступа".into();
             return;
         }
+        let is_create = entity == "user_create";
+        let orig_password = field_text(data, "password");
+        let orig_has_login = data.get("login").is_some();
+        let mut data = data.clone();
         let token = self.cfg.token.clone();
         let pool = match self.ensure_pool().await {
             Ok(p) => p,
@@ -497,15 +505,13 @@ impl Client {
                 return;
             }
         };
-        let raw = if entity == "user_create" {
-            cloud::auth_create_user(&pool, &token, data).await
-        } else {
-            let id = field_text(data, "id");
+        let id = field_text(&data, "id");
+        if !is_create {
             if id.is_empty() {
                 self.last_err = "не указан сотрудник".into();
                 return;
             }
-            if bool_of(field(data, "resetSession")) {
+            if bool_of(field(&data, "resetSession")) {
                 match cloud::auth_reset_access(&pool, &token, &id).await {
                     Ok(res) => {
                         if res.get("ok").and_then(Value::as_bool) == Some(true) {
@@ -518,7 +524,116 @@ impl Client {
                 }
                 return;
             }
-            cloud::auth_update_user(&pool, &token, &id, data).await
+        }
+        // Подготовка ключа входа (PBKDF2 на клиенте) и шифрованного пароля для vault.
+        let old_user = if is_create {
+            None
+        } else {
+            self.snapshot
+                .as_ref()
+                .and_then(|s| s.get("users"))
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.iter().find(|u| field_text(u, "id") == id).cloned())
+        };
+        let old_login = old_user.as_ref().map(|u| field_text(u, "login")).unwrap_or_default();
+        let new_login = if orig_has_login {
+            field_text(&data, "login").trim().to_lowercase()
+        } else {
+            old_login.trim().to_lowercase()
+        };
+        let login_for_key = if new_login.is_empty() { old_login.trim().to_lowercase() } else { new_login.clone() };
+        let target_is_admin = if let Some(roles) = data.get("roles").and_then(Value::as_array) {
+            roles.iter().any(|r| r.as_str() == Some("admin"))
+        } else {
+            old_user
+                .as_ref()
+                .map(|u| {
+                    u.get("roles")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().any(|r| r.as_str() == Some("admin")))
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false)
+        };
+        if !login_for_key.is_empty() {
+            let mut plain_for_key = String::new();
+            if !orig_password.is_empty() {
+                plain_for_key = orig_password.clone();
+            } else if !is_create
+                && orig_has_login
+                && login_for_key != old_login.trim().to_lowercase()
+            {
+                match self.known_password_for(&id).await {
+                    Ok(pw) if !pw.is_empty() => plain_for_key = pw,
+                    _ => {
+                        self.last_err =
+                            "не удалось пересчитать ключ — задайте новый пароль".into();
+                        return;
+                    }
+                }
+            }
+            if !plain_for_key.is_empty() {
+                let key_hex = crate::crypto::key_hex(&login_for_key, &plain_for_key);
+                set_field(&mut data, "password", json!(key_hex));
+                let vault = match self.fetch_vault().await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.last_err = e;
+                        return;
+                    }
+                };
+                let org = match self.org_key_from_vault(&vault).await {
+                    Ok(k) => k,
+                    Err(e) => {
+                        self.last_err = e;
+                        return;
+                    }
+                };
+                let enc = crate::crypto::encrypt(&org, &plain_for_key);
+                set_field(&mut data, "passwordEnc", json!(enc));
+                if target_is_admin {
+                    let kb = crate::crypto::key_bytes(&login_for_key, &plain_for_key);
+                    let wrap = crate::crypto::encrypt(&kb, &crate::crypto::to_hex(&org));
+                    set_field(&mut data, "keyWrap", json!(wrap));
+                }
+                let me_id = self
+                    .snapshot
+                    .as_ref()
+                    .map(|s| field_text(field(s, "me"), "id"))
+                    .unwrap_or_default();
+                if !is_create && id == me_id {
+                    self.kv_set("authKey", &key_hex);
+                }
+            } else if !is_create && !id.is_empty() && target_is_admin {
+                let was_admin = old_user
+                    .as_ref()
+                    .map(|u| {
+                        u.get("roles")
+                            .and_then(Value::as_array)
+                            .map(|a| a.iter().any(|r| r.as_str() == Some("admin")))
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                if !was_admin {
+                    if let Ok(pw) = self.known_password_for(&id).await {
+                        if !pw.is_empty() {
+                            if let Ok(vault) = self.fetch_vault().await {
+                                if let Ok(org) = self.org_key_from_vault(&vault).await {
+                                    let kb = crate::crypto::key_bytes(&login_for_key, &pw);
+                                    let wrap =
+                                        crate::crypto::encrypt(&kb, &crate::crypto::to_hex(&org));
+                                    set_field(&mut data, "keyWrap", json!(wrap));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let raw = if is_create {
+            cloud::auth_create_user(&pool, &token, &data).await
+        } else {
+            cloud::auth_update_user(&pool, &token, &id, &data).await
         };
         let raw = match raw {
             Ok(v) => v,
@@ -536,11 +651,10 @@ impl Client {
         let Some(user) = raw.get("user").cloned() else { return };
         let uid = field_text(&user, "id");
         if uid == "u-admin" {
-            let pw = field_text(data, "password");
             let l = field_text(&user, "login");
-            if !pw.is_empty() && !l.trim().is_empty() {
-                save_admin_verifier(&self.db_path, &l, &pw);
-            } else if data.get("login").is_some() && !l.trim().is_empty() {
+            if !orig_password.is_empty() && !l.trim().is_empty() {
+                save_admin_verifier(&self.db_path, &l, &orig_password);
+            } else if orig_has_login && !l.trim().is_empty() {
                 update_admin_verifier_login(&self.db_path, &l);
             }
         }
@@ -636,9 +750,10 @@ impl Client {
     }
 
     pub async fn login(&mut self, login: &str, password: &str) -> Value {
+        let key_hex = crate::crypto::key_hex(login, password);
         let pool_res = self.ensure_pool().await;
         let cloud_res: Result<Value, CloudError> = match pool_res {
-            Ok(pool) => match cloud::auth_login(&pool, login, password).await {
+            Ok(pool) => match cloud::auth_login(&pool, login, &key_hex).await {
                 Ok(v) => Ok(v),
                 Err(e) if !e.server => Err(e),
                 Err(e) => return err_json(&e.message),
@@ -664,6 +779,8 @@ impl Client {
             return err_json(if msg.is_empty() { "не удалось войти" } else { &msg });
         }
         let user = res.get("user").cloned().unwrap_or(json!({}));
+        self.kv_set("authKey", &key_hex);
+        self.org_key = None;
         let is_super = field_text(&user, "id") == "u-admin";
         if is_super && !password.is_empty() {
             let ver_login = {
@@ -735,6 +852,8 @@ impl Client {
         self.cfg.token.clear();
         self.cfg.offline_admin = false;
         self.save_config();
+        self.org_key = None;
+        store::kv_delete(&self.db_path, &["authKey"]);
         self.last_err.clear();
         if !token.is_empty() {
             if let Ok(pool) = self.ensure_pool().await {
@@ -745,18 +864,110 @@ impl Client {
     }
 
     pub async fn get_user_passwords(&mut self) -> Value {
+        let vault = match self.fetch_vault().await {
+            Ok(v) => v,
+            Err(e) => return err_json(&e),
+        };
+        let org = match self.org_key_from_vault(&vault).await {
+            Ok(k) => k,
+            Err(e) => return err_json(&e),
+        };
+        let mut out = serde_json::Map::new();
+        if let Some(pws) = vault.get("passwords").and_then(Value::as_object) {
+            for (id, enc) in pws {
+                if let Some(blob) = enc.as_str() {
+                    if let Some(pt) = crate::crypto::decrypt(&org, blob) {
+                        out.insert(id.clone(), json!(pt));
+                    }
+                }
+            }
+        }
+        json!({"ok": true, "passwords": Value::Object(out)})
+    }
+
+    async fn fetch_vault(&mut self) -> Result<Value, String> {
         if self.cfg.token.is_empty() {
-            return err_json("нет доступа");
+            return Err("нет доступа".into());
         }
         let token = self.cfg.token.clone();
-        let pool = match self.ensure_pool().await {
-            Ok(p) => p,
-            Err(e) => return err_json(&e.message),
-        };
-        match cloud::auth_passwords(&pool, &token).await {
-            Ok(v) => v,
-            Err(e) => err_json(&e.message),
+        let pool = self.ensure_pool().await.map_err(|e| e.message)?;
+        cloud::auth_vault(&pool, &token).await.map_err(|e| e.message)
+    }
+
+    fn own_auth_key(&self) -> Result<[u8; 32], String> {
+        let hex = self.kv_get("authKey").unwrap_or_default();
+        crate::crypto::key_bytes_from_hex(&hex)
+            .ok_or_else(|| "войдите в систему заново, чтобы обновить ключ".to_string())
+    }
+
+    async fn org_key_from_vault(&mut self, vault: &Value) -> Result<[u8; 32], String> {
+        if let Some(k) = self.org_key {
+            return Ok(k);
         }
+        let me_id = self
+            .snapshot
+            .as_ref()
+            .map(|s| field_text(field(s, "me"), "id"))
+            .unwrap_or_default();
+        let wrap = vault
+            .get("wraps")
+            .and_then(|w| w.get(&me_id))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let auth_key = self.own_auth_key()?;
+        if wrap.is_empty() {
+            let has_passwords = vault
+                .get("passwords")
+                .and_then(Value::as_object)
+                .map(|m| !m.is_empty())
+                .unwrap_or(false);
+            if has_passwords {
+                return Err("ключ администратора не найден — попросите другого администратора задать вам новый пароль".into());
+            }
+            let org = crate::crypto::gen_key();
+            let wrapped = crate::crypto::encrypt(&auth_key, &crate::crypto::to_hex(&org));
+            self.save_key_wrap(&me_id, &wrapped).await?;
+            self.org_key = Some(org);
+            return Ok(org);
+        }
+        let blob = crate::crypto::decrypt(&auth_key, &wrap)
+            .ok_or_else(|| "не удалось расшифровать ключ администратора — войдите заново".to_string())?;
+        let org = crate::crypto::key_bytes_from_hex(&blob)
+            .ok_or_else(|| "некорректный ключ организации".to_string())?;
+        self.org_key = Some(org);
+        Ok(org)
+    }
+
+    async fn save_key_wrap(&mut self, user_id: &str, wrapped: &str) -> Result<(), String> {
+        let token = self.cfg.token.clone();
+        if token.is_empty() {
+            return Err("нет доступа".into());
+        }
+        let pool = self.ensure_pool().await.map_err(|e| e.message)?;
+        let data = json!({"keyWrap": wrapped});
+        let res = cloud::auth_update_user(&pool, &token, user_id, &data)
+            .await
+            .map_err(|e| e.message)?;
+        if res.get("ok").and_then(Value::as_bool) != Some(true) {
+            let msg = field_text(&res, "error");
+            return Err(if msg.is_empty() { "не удалось сохранить ключ".into() } else { msg });
+        }
+        Ok(())
+    }
+
+    async fn known_password_for(&mut self, id: &str) -> Result<String, String> {
+        let vault = self.fetch_vault().await?;
+        let org = self.org_key_from_vault(&vault).await?;
+        let enc = vault
+            .get("passwords")
+            .and_then(|p| p.get(id))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if enc.is_empty() {
+            return Err("пароль не найден".into());
+        }
+        crate::crypto::decrypt(&org, enc).ok_or_else(|| "не удалось расшифровать пароль".to_string())
     }
 
     /// Синхронизация журнала операций: push очереди, pull новых операций, снимок.
