@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Building2,
   Check,
@@ -39,6 +39,10 @@ export function AddressesPage() {
   );
 
   const [search, setSearch] = useState("");
+  const [listLimit, setListLimit] = useState(150);
+  useEffect(() => {
+    setListLimit(150);
+  }, [search]);
   const [selectedId, setSelectedId] = useState<string>("");
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState<Record<string, any>>({});
@@ -173,46 +177,75 @@ export function AddressesPage() {
     }
   };
 
-  const duplicatePairs = useMemo(() => {
-    const pairs: { a: Address; b: Address; reason: string }[] = [];
+  const addrByNorm = useMemo(() => {
+    const m = new Map<string, Address>();
+    for (const a of addresses) {
+      const k = normAddr(a.canonical);
+      if (k && !m.has(k)) m.set(k, a);
+    }
+    return m;
+  }, [addresses]);
+
+  const orderCounts = useMemo(() => {
+    const ids = new Set(addresses.map((a) => a.id));
+    const counts = new Map<string, number>();
+    for (const o of orders) {
+      let id = o.addressId && ids.has(o.addressId) ? o.addressId : "";
+      if (!id) {
+        const k = normAddr(o.addressText);
+        id = (k && addrByNorm.get(k)?.id) || "";
+      }
+      if (id) counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    return counts;
+  }, [addresses, orders, addrByNorm]);
+
+  const duplicateInfo = useMemo(() => {
+    type Pair = { a: Address; b: Address; reason: string };
+    const pairs: Pair[] = [];
     const seen = new Set<string>();
-    for (let i = 0; i < addresses.length; i++) {
-      for (let j = i + 1; j < addresses.length; j++) {
-        const a = addresses[i];
-        const b = addresses[j];
-        let reason = "";
-        if (
-          normAddr(a.canonical) &&
-          normAddr(a.canonical) === normAddr(b.canonical)
-        )
-          reason = "одинаковый адрес";
-        else {
-          const pa = new Set(
-            (a.phones || []).map(phoneKey10).filter((x) => x.length >= 7),
-          );
-          const shared = (b.phones || []).some((p) => pa.has(phoneKey10(p)));
-          if (shared) reason = "общий телефон";
+    const MAX_PAIRS = 300;
+    let truncated = false;
+    const push = (a: Address, b: Address, reason: string) => {
+      if (pairs.length >= MAX_PAIRS) {
+        truncated = true;
+        return;
+      }
+      const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      pairs.push({ a, b, reason });
+    };
+    const byCanon = new Map<string, Address[]>();
+    const byPhone = new Map<string, Address[]>();
+    for (const a of addresses) {
+      const ck = normAddr(a.canonical);
+      if (ck) {
+        const list = byCanon.get(ck);
+        if (list) {
+          for (const prev of list) push(prev, a, "одинаковый адрес");
+          if (list.length < 50) list.push(a);
+        } else {
+          byCanon.set(ck, [a]);
         }
-        if (reason) {
-          const key = [a.id, b.id].sort().join("|");
-          if (!seen.has(key)) {
-            seen.add(key);
-            pairs.push({ a, b, reason });
-          }
+      }
+      const phones = Array.from(
+        new Set((a.phones || []).map(phoneKey10).filter((x) => x.length >= 7)),
+      );
+      for (const p of phones) {
+        const list = byPhone.get(p);
+        if (list) {
+          for (const prev of list) push(prev, a, "общий телефон");
+          if (list.length < 50) list.push(a);
+        } else {
+          byPhone.set(p, [a]);
         }
       }
     }
-    return pairs;
+    return { pairs, truncated };
   }, [addresses]);
 
-  const ordersCountFor = (a: Address): number => {
-    const key = normAddr(a.canonical);
-    return orders.filter(
-      (o) =>
-        (o.addressId && o.addressId === a.id) ||
-        (!!key && normAddr(o.addressText) === key),
-    ).length;
-  };
+  const ordersCountFor = (a: Address): number => orderCounts.get(a.id) || 0;
 
   const addDistrict = async (name: string) => {
     const n = name.trim();
@@ -259,10 +292,13 @@ export function AddressesPage() {
           />
         </div>
         <span className="spacer" />
-        {duplicatePairs.length > 0 && (
+        {duplicateInfo.pairs.length > 0 && (
           <button className="btn outline" onClick={() => setDupOpen(true)}>
             <GitMerge size={15} /> Возможные дубли{" "}
-            <span className="badge warn">{duplicatePairs.length}</span>
+            <span className="badge warn">
+              {duplicateInfo.pairs.length}
+              {duplicateInfo.truncated ? "+" : ""}
+            </span>
           </button>
         )}
         <button className="btn outline" onClick={() => setDistrictsOpen(true)}>
@@ -282,6 +318,7 @@ export function AddressesPage() {
             maxHeight: "100%",
           }}
         >
+          {" "}
           <div
             className="row between"
             style={{
@@ -300,7 +337,7 @@ export function AddressesPage() {
                 text="Измените поиск или добавьте новый адрес."
               />
             )}
-            {filtered.map((a) => {
+            {filtered.slice(0, listLimit).map((a) => {
               const dn =
                 districts.find((d) => d.id === a.districtId)?.name || "";
               return (
@@ -333,6 +370,16 @@ export function AddressesPage() {
                 </button>
               );
             })}
+            {filtered.length > listLimit && (
+              <div style={{ padding: "8px 12px" }}>
+                <button
+                  className="btn outline sm block"
+                  onClick={() => setListLimit((n) => n + 300)}
+                >
+                  Показать ещё (осталось {filtered.length - listLimit})
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -516,11 +563,17 @@ export function AddressesPage() {
           onClose={() => setDupOpen(false)}
           size="lg"
         >
-          {duplicatePairs.length === 0 ? (
+          {duplicateInfo.pairs.length === 0 ? (
             <Empty title="Дублей не найдено" />
           ) : (
             <div className="col gap8">
-              {duplicatePairs.map((p, i) => (
+              {duplicateInfo.truncated && (
+                <div className="small dim">
+                  Показаны первые {duplicateInfo.pairs.length} пар — всего
+                  найдено больше.
+                </div>
+              )}
+              {duplicateInfo.pairs.map((p, i) => (
                 <div
                   key={i}
                   className="row gap8 wrap"
