@@ -2,7 +2,7 @@
 # и в публичную папку Яндекс.Диска (равноправно с GitHub).
 # Требует gh (GitHub CLI) с выполненным `gh auth login` и ~/.config/waterdelivery/yandex-disk.json.
 param(
-    [string]$Version = "1.0.35",
+    [string]$Version = "1.0.36",
     [string]$Setup = "bin\WaterDelivery-Setup-$Version.exe",
     [string]$Apk = "bin\WaterDelivery-$Version.apk",
     [string]$Notes = ""

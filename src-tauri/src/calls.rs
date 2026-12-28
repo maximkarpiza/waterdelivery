@@ -217,38 +217,152 @@ fn active_order_for_phone_day(state: &Value, phone: &str, day: &str) -> bool {
     false
 }
 
-fn find_address_by_phone_or_label<'a>(state: &'a Value, phone: &str, label: &str) -> Option<&'a Value> {
-    let pk = phone_match_key(phone);
-    let addr_list = state.get("addresses").and_then(Value::as_array)?.as_slice();
-    if !pk.is_empty() {
-        for a in addr_list {
-            if bool_of(field(a, "deleted")) {
-                continue;
-            }
-            for p in a.get("phones").and_then(Value::as_array).map(|x| x.as_slice()).unwrap_or(&[]) {
-                if phone_match_key(&text_of(p)) == pk {
-                    return Some(a);
-                }
-            }
+fn addr_tokens(s: &str) -> Vec<String> {
+    norm_addr_text(s)
+        .split(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    ',' | '.' | '/' | '\\' | '-' | '–' | '—' | '(' | ')' | ';' | ':' | '"' | '\'' | '«' | '»'
+                )
+        })
+        .filter(|x| !x.is_empty())
+        .map(|x| x.to_string())
+        .collect()
+}
+
+fn token_similar(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    if ac.len() < 4 || bc.len() < 4 {
+        return false;
+    }
+    ac.iter().zip(bc.iter()).take_while(|(x, y)| x == y).count() >= 4
+}
+
+/// Сравнение текста (контакта или адреса заказа) с карточкой адреса:
+/// точное совпадение с canonical/алиасом, затем аккуратное нечёткое
+/// («Куйбышево 43-70» ↔ «Куйбышева 43-70») с обязательным совпадением цифр.
+fn text_matches_address_text(addr: &Value, text: &str) -> bool {
+    let tnorm = norm_addr_text(text);
+    if tnorm.is_empty() {
+        return false;
+    }
+    let mut candidates: Vec<String> = vec![field_text(addr, "canonical")];
+    if let Some(ar) = addr.get("aliases").and_then(Value::as_array) {
+        for x in ar {
+            candidates.push(text_of(x));
         }
     }
-    let label_norm = norm_addr_text(label);
-    if !label_norm.is_empty() {
-        for a in addr_list {
-            if bool_of(field(a, "deleted")) {
-                continue;
-            }
-            if norm_addr_text(&field_text(a, "canonical")) == label_norm {
-                return Some(a);
-            }
-            for al in a.get("aliases").and_then(Value::as_array).map(|x| x.as_slice()).unwrap_or(&[]) {
-                if norm_addr_text(&text_of(al)) == label_norm {
-                    return Some(a);
+    for c in &candidates {
+        if norm_addr_text(c) == tnorm {
+            return true;
+        }
+    }
+    let lt = addr_tokens(text);
+    if lt.len() < 2 || !lt.iter().any(|t| t.chars().any(|c| c.is_ascii_digit())) {
+        return false;
+    }
+    for c in &candidates {
+        let ct = addr_tokens(c);
+        if ct.is_empty() {
+            continue;
+        }
+        let ok = lt.iter().all(|ltok| {
+            let lnum = ltok.chars().any(|c| c.is_ascii_digit());
+            ct.iter().any(|ctok| {
+                let cnum = ctok.chars().any(|c| c.is_ascii_digit());
+                if lnum || cnum {
+                    ltok == ctok
+                } else {
+                    token_similar(ltok, ctok)
                 }
+            })
+        });
+        if ok {
+            return true;
+        }
+    }
+    false
+}
+
+fn find_address_by_label<'a>(state: &'a Value, label: &str) -> Option<&'a Value> {
+    let label_norm = norm_addr_text(label);
+    if label_norm.is_empty() {
+        return None;
+    }
+    let addr_list = state.get("addresses").and_then(Value::as_array)?.as_slice();
+    for a in addr_list {
+        if bool_of(field(a, "deleted")) {
+            continue;
+        }
+        if norm_addr_text(&field_text(a, "canonical")) == label_norm {
+            return Some(a);
+        }
+        let aliases = a.get("aliases").and_then(Value::as_array).map(|x| x.as_slice()).unwrap_or(&[]);
+        if aliases.iter().any(|al| norm_addr_text(&text_of(al)) == label_norm) {
+            return Some(a);
+        }
+    }
+    for a in addr_list {
+        if bool_of(field(a, "deleted")) {
+            continue;
+        }
+        if text_matches_address_text(a, label) {
+            return Some(a);
+        }
+    }
+    None
+}
+
+fn find_address_by_phone<'a>(state: &'a Value, phone: &str) -> Option<&'a Value> {
+    let pk = phone_match_key(phone);
+    if pk.is_empty() {
+        return None;
+    }
+    let addr_list = state.get("addresses").and_then(Value::as_array)?.as_slice();
+    for a in addr_list {
+        if bool_of(field(a, "deleted")) {
+            continue;
+        }
+        for p in a.get("phones").and_then(Value::as_array).map(|x| x.as_slice()).unwrap_or(&[]) {
+            if phone_match_key(&text_of(p)) == pk {
+                return Some(a);
             }
         }
     }
     None
+}
+
+fn order_matches_address(o: &Value, addr: &Value) -> bool {
+    let aid = field_text(addr, "id");
+    if !aid.is_empty() && field_text(o, "addressId") == aid {
+        return true;
+    }
+    let at = field_text(o, "addressText");
+    !at.trim().is_empty() && text_matches_address_text(addr, &at)
+}
+
+fn latest_order<'a>(orders: &'a [Value], pred: impl Fn(&Value) -> bool) -> Option<&'a Value> {
+    let mut best: Option<&Value> = None;
+    let mut best_t: i64 = -1;
+    for o in orders {
+        if bool_of(field(o, "deleted")) || !pred(o) {
+            continue;
+        }
+        let mut t = field_int(o, "updatedAt");
+        if t == 0 {
+            t = field_int(o, "createdAt");
+        }
+        if t > best_t {
+            best = Some(o);
+            best_t = t;
+        }
+    }
+    best
 }
 
 fn district_name_by_id(state: &Value, id: &str) -> String {
@@ -274,7 +388,45 @@ pub fn build_call_order_data(
 ) -> Value {
     let phone = phone.trim().to_string();
     let label = contact_name.trim().to_string();
-    let addr = find_address_by_phone_or_label(state, &phone, &label);
+    let pk = phone_match_key(&phone);
+    let orders = state.get("orders").and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[]);
+    let addr_list = state.get("addresses").and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[]);
+
+    // Приоритет: контакт, если он сам является адресом, важнее номера телефона:
+    // один человек может заказывать на разные адреса с одного номера.
+    let label_addr = find_address_by_label(state, &label);
+    let mut addr: Option<&Value> = label_addr;
+    let mut prev: Option<&Value> = None;
+    if let Some(a) = label_addr {
+        prev = latest_order(orders, |o| order_matches_address(o, a));
+    } else {
+        let by_phone = if !pk.is_empty() {
+            latest_order(orders, |o| phone_match_key(&field_text(o, "phone")) == pk)
+        } else {
+            None
+        };
+        if let Some(p) = by_phone {
+            prev = Some(p);
+            let aid = field_text(p, "addressId");
+            if !aid.is_empty() {
+                addr = addr_list.iter().find(|a| !bool_of(field(a, "deleted")) && field_text(a, "id") == aid);
+            }
+            if addr.is_none() {
+                addr = find_address_by_label(state, &field_text(p, "addressText"));
+            }
+            if addr.is_none() && field_text(p, "addressText").trim().is_empty() {
+                addr = find_address_by_phone(state, &phone);
+            }
+        } else {
+            addr = find_address_by_phone(state, &phone);
+            if let Some(a) = addr {
+                prev = latest_order(orders, |o| {
+                    order_matches_address(o, a)
+                        || (!pk.is_empty() && phone_match_key(&field_text(o, "phone")) == pk)
+                });
+            }
+        }
+    }
     let (addr_id, canon, card_district) = match addr {
         Some(a) => (
             field_text(a, "id"),
@@ -283,38 +435,6 @@ pub fn build_call_order_data(
         ),
         None => (String::new(), String::new(), String::new()),
     };
-
-    let pk = phone_match_key(&phone);
-    let label_norm = norm_addr_text(&label);
-    let canon_norm = norm_addr_text(&canon);
-    let mut prev: Option<&Value> = None;
-    let mut prev_key: i64 = -1;
-    for o in state.get("orders").and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[]) {
-        if bool_of(field(o, "deleted")) {
-            continue;
-        }
-        let mut matched = !addr_id.is_empty() && field_text(o, "addressId") == addr_id;
-        if !matched && !canon_norm.is_empty() && norm_addr_text(&field_text(o, "addressText")) == canon_norm {
-            matched = true;
-        }
-        if !matched && !label_norm.is_empty() && norm_addr_text(&field_text(o, "addressText")) == label_norm {
-            matched = true;
-        }
-        if !matched && !pk.is_empty() && phone_match_key(&field_text(o, "phone")) == pk {
-            matched = true;
-        }
-        if !matched {
-            continue;
-        }
-        let mut t = field_int(o, "updatedAt");
-        if t == 0 {
-            t = field_int(o, "createdAt");
-        }
-        if t > prev_key {
-            prev = Some(o);
-            prev_key = t;
-        }
-    }
 
     let mut data = json!({
         "id": new_local_id("o"),
@@ -383,10 +503,12 @@ pub fn build_call_order_data(
         }
     }
 
-    if let Some(a) = addr {
+    if let Some(_a) = addr {
         set_field(&mut data, "addressId", json!(addr_id));
         set_field(&mut data, "addressText", json!(canon));
-        if field_text(&data, "district").is_empty() {
+        if !card_district.trim().is_empty() {
+            set_field(&mut data, "district", json!(card_district));
+        } else if field_text(&data, "district").is_empty() {
             set_field(&mut data, "district", json!(card_district));
         }
         if field_text(&data, "addressText").is_empty() {
