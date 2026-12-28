@@ -94,6 +94,33 @@ const COLORS = [
   "#0b7c8a",
 ];
 
+interface ManualAddress {
+  id: string;
+  address: string;
+  qty: number;
+}
+
+function parseManualAddresses(text: string): ManualAddress[] {
+  const out: ManualAddress[] = [];
+  const seen = new Set<string>();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    let address = line;
+    let qty = 1;
+    const m = line.match(/^(.*?)\s*[|;]\s*(\d+)\s*$/);
+    if (m && m[1].trim()) {
+      address = m[1].trim();
+      qty = Math.max(1, Math.round(Number(m[2])) || 1);
+    }
+    const id = `manual:${address}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, address, qty });
+  }
+  return out;
+}
+
 export function RoutesPage() {
   const st = useStore();
   const snap = st.snap as Snapshot;
@@ -145,6 +172,24 @@ export function RoutesPage() {
   const [returnToDepot, setReturnToDepot] = useState(true);
   const [runs, setRuns] = useState<PlannedRun[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [manualText, setManualText] = useState<string>(() => {
+    try {
+      return localStorage.getItem("wd_routes_manual") || "";
+    } catch {
+      return "";
+    }
+  });
+  const manualPoints = useMemo(
+    () => parseManualAddresses(manualText),
+    [manualText],
+  );
+  useEffect(() => {
+    try {
+      localStorage.setItem("wd_routes_manual", manualText);
+    } catch {
+      /* ignore */
+    }
+  }, [manualText]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -209,9 +254,11 @@ export function RoutesPage() {
     return a ? a.canonical : "";
   };
 
-  const todo = dayOrders.filter(
+  const todoOrders = dayOrders.filter(
     (o) => selectedIds.has(o.id) && !usedIds.has(o.id),
   );
+  const todoManual = manualPoints.filter((p) => !usedIds.has(p.id));
+  const todoCount = todoOrders.length + todoManual.length;
 
   const syncSettings = async () => {
     try {
@@ -233,11 +280,11 @@ export function RoutesPage() {
       setError("Укажите адрес начала рейса");
       return;
     }
-    if (!todo.length) {
+    if (!todoCount) {
       setError(
         runs.length
-          ? "Все выбранные заказы уже распределены по рейсам"
-          : "Выберите хотя бы один заказ",
+          ? "Все выбранные заказы и свои адреса уже распределены по рейсам"
+          : "Отметьте хотя бы один заказ или впишите свой адрес",
       );
       return;
     }
@@ -246,13 +293,22 @@ export function RoutesPage() {
     try {
       await syncSettings();
       const req = {
-        orders: todo.map((o) => ({
-          address: addressOf(o).trim(),
-          qty: Math.max(1, Number(o.bottles) || 1),
-          number: o.id,
-          index: 0,
-          extra: false,
-        })),
+        orders: [
+          ...todoOrders.map((o) => ({
+            address: addressOf(o).trim(),
+            qty: Math.max(1, Number(o.bottles) || 1),
+            number: o.id,
+            index: 0,
+            extra: false,
+          })),
+          ...todoManual.map((p) => ({
+            address: p.address.trim(),
+            qty: p.qty,
+            number: p.id,
+            index: 0,
+            extra: true,
+          })),
+        ],
         start: start.trim(),
         end: end.trim() || start.trim(),
         load: loadNum,
@@ -289,7 +345,7 @@ export function RoutesPage() {
       };
       setRuns((prev) => [...prev, run]);
       setApplied(false);
-      const left = todo.length - rows.filter((r) => r.number).length;
+      const left = todoCount - rows.filter((r) => r.number).length;
       setNotice(
         `Рейс ${runs.length + 1} готов: ${okRows.length} останов(ок).${left > 0 ? ` Осталось заказов: ${left}.` : ""}`,
       );
@@ -596,7 +652,7 @@ export function RoutesPage() {
       <div className="routes-left">
         <div className="panel">
           <div className="panel-head">
-            <div className="panel-title grow">Параметры рейса</div>
+            <div className="panel-title grow">Шаг 1. Параметры рейса</div>
             <span className="chip">{dayOrders.length} зак.</span>
           </div>
           <div className="col gap10">
@@ -694,26 +750,35 @@ export function RoutesPage() {
 
         <div className="panel">
           <div className="panel-head">
-            <div className="panel-title grow">Заказы для рейса</div>
+            <div className="panel-title grow">Шаг 2. Адреса для рейса</div>
+            <span className="chip">{dayOrders.length} зак.</span>
             <button
               className="btn sm ghost"
               onClick={() =>
                 setSelectedIds(new Set(dayOrders.map((o) => o.id)))
               }
+              disabled={!dayOrders.length}
             >
               Все
             </button>
             <button
               className="btn sm ghost"
               onClick={() => setSelectedIds(new Set())}
+              disabled={!dayOrders.length}
             >
               Снять
             </button>
           </div>
+          <div className="hint mb8">
+            Адреса берутся из двух источников: отмеченные заказы выбранного дня
+            (статусы «новый» и «назначен») и «Свои адреса» ниже. Отметки заказов
+            можно менять; свои адреса не создают заказы и нужны только для
+            построения маршрута.
+          </div>
           {dayOrders.length === 0 ? (
             <Empty
               title="На этот день нет новых и назначенных заказов"
-              text="Выберите другой день или назначьте курьера — заказы со статусом «новый» и «назначен» попадают в планировщик."
+              text="Выберите другой день или курьера — либо впишите адреса вручную в «Свои адреса» ниже."
             />
           ) : (
             <div className="route-order-list" style={{ maxHeight: 300 }}>
@@ -751,11 +816,33 @@ export function RoutesPage() {
               })}
             </div>
           )}
+          <div className="mt12">
+            <div className="row gap8" style={{ alignItems: "center" }}>
+              <span className="strong small grow">
+                Свои адреса (без заказа)
+              </span>
+              <span className="chip">{manualPoints.length}</span>
+            </div>
+            <textarea
+              className="textarea mt6"
+              rows={3}
+              value={manualText}
+              onChange={(e) => setManualText(e.target.value)}
+              placeholder={"ул. Артёма, 1\nул. Университетская, 5 | 4"}
+              disabled={busy}
+            />
+            <div className="small dim mt4">
+              По одному адресу в строке. Количество бутылей — через «|»
+              (например, «ул. Ленина, 1 | 4»), по умолчанию 1. Можно вставить
+              список из таблицы. Свои адреса — только для маршрута, заказы не
+              создаются.
+            </div>
+          </div>
           <div className="row gap8 mt12">
             <button
               className="btn primary grow"
               onClick={() => void buildRun()}
-              disabled={busy || !todo.length}
+              disabled={busy || !todoCount}
             >
               {busy ? (
                 <>
@@ -765,7 +852,7 @@ export function RoutesPage() {
               ) : (
                 <>
                   <Route size={16} /> Построить рейс{" "}
-                  {todo.length ? `(${todo.length})` : ""}
+                  {todoCount ? `(${todoCount})` : ""}
                 </>
               )}
             </button>
@@ -773,7 +860,8 @@ export function RoutesPage() {
           <div className="small dim mt8">
             В рейс войдёт до {Math.max(1, Math.round(Number(load) || 0))}{" "}
             бутылей. Дальние остановы от старта подбираются первыми, остаток
-            остаётся на следующий рейс.
+            остаётся на следующий рейс. Затем нажмите «Применить» — порядок
+            остановов сохранится в отмеченных заказах.
           </div>
         </div>
 
@@ -852,6 +940,7 @@ export function RoutesPage() {
                           {row.address}
                         </div>
                         <div className="small dim">
+                          {row.extra ? "свой адрес · " : ""}
                           {row.qty} бут.
                           {ok && row.legDistance
                             ? ` · ${Math.round(row.legDistance)} м`
@@ -911,6 +1000,10 @@ export function RoutesPage() {
           <div ref={mapElRef} style={{ width: "100%", height: "100%" }} />
         </div>
         <div className="panel" style={{ padding: "10px 14px" }}>
+          <div className="small dim mb8">
+            Шаг 3. Проверьте остановы на карте и в списке (менять порядок можно
+            стрелками), затем примените маршрут к заказам.
+          </div>
           <div className="row gap10 wrap">
             <div className="col">
               <span className="small dim">Рейсов</span>
@@ -962,8 +1055,9 @@ export function RoutesPage() {
           </div>
           {applied && (
             <div className="small mt8" style={{ color: "var(--ok)" }}>
-              Порядок остановов сохранён в заказах. Откройте «Заказы», чтобы
-              увидеть обновлённый столбик курьера.
+              Порядок остановов сохранён в заказах (свои адреса остаются только
+              в рейсе и на карте). Откройте «Заказы», чтобы увидеть обновлённый
+              столбик курьера.
             </div>
           )}
         </div>

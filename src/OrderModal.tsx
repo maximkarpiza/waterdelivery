@@ -331,6 +331,28 @@ export function OrderModal({
               курьеру
             </button>
           )}
+          {isDispatcher &&
+            order.courierId &&
+            ["sent", "viewed", "received"].includes(status) && (
+              <button
+                className="btn outline"
+                onClick={() =>
+                  void patch(
+                    {
+                      status: "assigned",
+                      sentAt: 0,
+                      viewedAt: 0,
+                      receivedAt: 0,
+                    },
+                    "unsend",
+                    "Отправка курьеру отменена",
+                  )
+                }
+                disabled={!!busy}
+              >
+                <RotateCcw size={15} /> Отменить отправку
+              </button>
+            )}
           {isCourierOwner && !["delivered", "cancelled"].includes(status) && (
             <button
               className="btn primary"

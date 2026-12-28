@@ -405,6 +405,35 @@ export function OrdersBoard() {
     [st],
   );
 
+  const unsendOrders = useCallback(
+    async (orders: Order[]) => {
+      const out = orders.filter(
+        (o) =>
+          o.courierId &&
+          ["sent", "viewed", "received"].includes(o.status || ""),
+      );
+      if (!out.length) {
+        st.toast("Нет отправленных заказов для отмены");
+        return;
+      }
+      const now = Date.now();
+      const items: Mutation[] = out.map((o, i) => ({
+        entity: "order",
+        data: {
+          ...o,
+          status: "assigned",
+          sentAt: 0,
+          viewedAt: 0,
+          receivedAt: 0,
+          updatedAt: now + i,
+        },
+      }));
+      await st.mutateBatch(items);
+      st.toast(`Отправка курьеру отменена: ${out.length}`);
+    },
+    [st],
+  );
+
   const markDelivered = useCallback(
     async (orders: Order[]) => {
       const now = Date.now();
@@ -799,6 +828,16 @@ export function OrdersBoard() {
       onClick: () => void sendOrders(ctxActiveOrders),
     });
     ctxItems.push({
+      label: ctxLabel("Отменить отправку курьеру"),
+      icon: <Undo2 size={15} />,
+      disabled: !ctxActiveOrders.some(
+        (o) =>
+          o.courierId &&
+          ["sent", "viewed", "received"].includes(o.status || ""),
+      ),
+      onClick: () => void unsendOrders(ctxActiveOrders),
+    });
+    ctxItems.push({
       label: ctxLabel("Отметить доставленными"),
       icon: <Check size={15} />,
       onClick: () =>
@@ -1173,6 +1212,7 @@ export function OrdersBoard() {
             activeDate={activeDate}
             onAssign={(cid) => void assignOrders(selectedOrders, cid)}
             onSend={() => void sendOrders(selectedOrders)}
+            onUnsend={() => void unsendOrders(selectedOrders)}
             onDelivered={() =>
               void markDelivered(
                 selectedOrders.filter((o) => o.status !== "delivered"),
@@ -1662,6 +1702,7 @@ function SelectionBar({
   activeDate,
   onAssign,
   onSend,
+  onUnsend,
   onDelivered,
   onReturn,
   onCancel,
@@ -1675,6 +1716,7 @@ function SelectionBar({
   activeDate: string;
   onAssign: (cid: string) => void;
   onSend: () => void;
+  onUnsend: () => void;
   onDelivered: () => void;
   onReturn: () => void;
   onCancel: () => void;
@@ -1685,6 +1727,10 @@ function SelectionBar({
 }) {
   const st = useStore();
   const canSend = orders.some((o) => o.courierId && o.status === "assigned");
+  const canUnsend = orders.some(
+    (o) =>
+      o.courierId && ["sent", "viewed", "received"].includes(o.status || ""),
+  );
   const canDelivered = orders.some((o) => o.status !== "delivered");
   const canReturn = orders.some((o) => o.status === "delivered");
   const courierValue = orders.every((o) => o.courierId === orders[0]?.courierId)
@@ -1713,6 +1759,9 @@ function SelectionBar({
       </div>
       <button className="btn" disabled={!canSend} onClick={onSend}>
         <Send size={14} /> Отправить
+      </button>
+      <button className="btn" disabled={!canUnsend} onClick={onUnsend}>
+        <Undo2 size={14} /> Отменить отправку
       </button>
       <button className="btn" disabled={!canDelivered} onClick={onDelivered}>
         <Check size={14} /> Доставлено

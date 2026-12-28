@@ -33,6 +33,7 @@ import {
   Settings,
   ShieldCheck,
   Trash2,
+  Undo2,
   UserCheck,
   UserPlus,
   UserX,
@@ -2934,6 +2935,29 @@ function OrderSheet({
                         <Send size={14} /> Отправить
                       </button>
                     )}
+                    {o.courierId &&
+                      ["sent", "viewed", "received"].includes(status) && (
+                        <button
+                          className="btn outline sm grow"
+                          disabled={!!busy}
+                          onClick={() =>
+                            void run("unsend", () =>
+                              onUpdate(
+                                o,
+                                {
+                                  status: "assigned",
+                                  sentAt: 0,
+                                  viewedAt: 0,
+                                  receivedAt: 0,
+                                },
+                                "Отправка курьеру отменена",
+                              ),
+                            )
+                          }
+                        >
+                          <Undo2 size={14} /> Отменить отправку
+                        </button>
+                      )}
                     {status !== "delivered" && status !== "cancelled" && (
                       <button
                         className="btn ok-soft sm grow"
