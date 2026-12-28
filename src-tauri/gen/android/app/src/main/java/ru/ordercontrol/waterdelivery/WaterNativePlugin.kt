@@ -87,6 +87,9 @@ class WaterNativePlugin(private val activity: Activity) : Plugin(activity) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = java.util.concurrent.Executors.newCachedThreadPool()
 
+    @Volatile
+    private var lastListCatchUpAt = 0L
+
     override fun load(webView: WebView) {
         try {
             Notifications.ensureChannel(context)
@@ -397,6 +400,17 @@ class WaterNativePlugin(private val activity: Activity) : Plugin(activity) {
         val limit = args?.limit ?: 50
         runBackground {
             val result = try {
+                val now = System.currentTimeMillis()
+                if (now - lastListCatchUpAt > 5000L) {
+                    lastListCatchUpAt = now
+                    try {
+                        // Догоняем системный журнал прямо перед отдачей списка:
+                        // звонок мог случиться, пока приложение было закрыто.
+                        CallStore.catchUp(context, 24 * 7)
+                        CallStore.refreshNames(context)
+                    } catch (_: Throwable) {
+                    }
+                }
                 val calls = CallStore.list(context, limit)
                 jsonOf("ok" to true, "calls" to CallStore.callsToJson(calls))
             } catch (e: Exception) {
