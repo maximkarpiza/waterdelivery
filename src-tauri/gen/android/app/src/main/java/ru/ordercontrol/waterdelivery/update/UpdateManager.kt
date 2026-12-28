@@ -16,6 +16,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -64,10 +65,12 @@ sealed class UpdateCheckResult {
     data class Failure(val reason: String) : UpdateCheckResult()
 }
 
-/** Проверка обновлений на GitHub Releases (MaxKarpyza/waterdelivery) и скачивание APK. */
+/** Проверка обновлений в публичной папке Яндекс.Диска (основной источник) и на GitHub Releases (запасной), скачивание APK. */
 object UpdateManager {
 
     const val REPO = "maximkarpiza/waterdelivery"
+    private const val YANDEX_PUBLIC_URL = "https://yadi.sk/d/s8ZG5O-2b3ELjQ"
+    private const val YANDEX_DOWNLOAD_API = "https://cloud-api.yandex.net/v1/disk/public/resources/download"
     private const val UPDATES_DIR = "updates"
     private const val APK_PREFIX = "WaterDelivery-"
     private const val TIMEOUT_MS = 15_000
@@ -75,6 +78,16 @@ object UpdateManager {
     private const val USER_AGENT = "WaterDelivery (Android)"
 
     fun check(force: Boolean = false): UpdateCheckResult {
+        val yandex = try {
+            checkYandex(force)
+        } catch (_: IOException) {
+            UpdateCheckResult.NoNetwork
+        } catch (e: Exception) {
+            UpdateCheckResult.Failure(e.message ?: "Ошибка проверки")
+        }
+        if (yandex is UpdateCheckResult.Available || yandex is UpdateCheckResult.UpToDate) {
+            return yandex
+        }
         val primary = try {
             val body = get(latestReleaseUrl())
             if (body == null) UpdateCheckResult.Failure("HTTP") else parse(body, force)
@@ -87,6 +100,55 @@ object UpdateManager {
             is UpdateCheckResult.Failure -> checkViaRedirect(force) ?: primary
             else -> primary
         }
+    }
+
+    private fun yandexDownloadHref(path: String): String {
+        val encodedKey = URLEncoder.encode(YANDEX_PUBLIC_URL, "UTF-8")
+        val encodedPath = URLEncoder.encode(path, "UTF-8")
+        val body = getText("$YANDEX_DOWNLOAD_API?public_key=$encodedKey&path=$encodedPath")
+            ?: throw IOException("Яндекс.Диск недоступен")
+        val href = try {
+            JSONObject(body).optString("href")
+        } catch (_: Exception) {
+            ""
+        }
+        if (href.isBlank()) throw IOException("Яндекс.Диск: нет ссылки на файл $path")
+        return href
+    }
+
+    private fun checkYandex(force: Boolean): UpdateCheckResult {
+        val href = yandexDownloadHref("/latest.json")
+        val body = getText(href) ?: return UpdateCheckResult.Failure("Яндекс.Диск: нет latest.json")
+        val json = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            return UpdateCheckResult.Failure("Ответ не JSON")
+        }
+        val rawTag = json.optString("version").trim()
+        val tag = rawTag.removePrefix("v").removePrefix("V")
+        if (tag.isEmpty()) return UpdateCheckResult.Failure("Нет версии в latest.json")
+        val tagCode = tag.substringAfterLast('.').toIntOrNull() ?: 0
+        val cmp = compareWithCurrent(tag, tagCode)
+        if (!force && (cmp == null || cmp <= 0)) return UpdateCheckResult.UpToDate
+        if (force && cmp != null && cmp < 0) {
+            return UpdateCheckResult.Failure(
+                "На Яндекс.Диске версия $tag старее установленной (${BuildConfig.VERSION_NAME})"
+            )
+        }
+        val apk = json.optJSONObject("android")
+            ?: return UpdateCheckResult.Failure("В latest.json нет APK")
+        val name = apk.optString("name").trim()
+        if (name.isEmpty()) return UpdateCheckResult.Failure("В latest.json нет имени APK")
+        return UpdateCheckResult.Available(
+            UpdateInfo(
+                versionName = tag,
+                versionCode = tagCode,
+                notes = json.optString("body").trim(),
+                apkName = name,
+                apkUrl = "yandex://$name",
+                sizeBytes = apk.optLong("size"),
+            )
+        )
     }
 
     fun resultToJson(result: UpdateCheckResult): JSONObject {
@@ -287,8 +349,15 @@ object UpdateManager {
         return 0
     }
 
+    private fun resolveDownloadUrl(raw: String): String {
+        if (raw.startsWith("yandex://")) {
+            return yandexDownloadHref("/" + raw.removePrefix("yandex://"))
+        }
+        return raw
+    }
+
     private fun downloadFile(urlString: String, file: File) {
-        var current = URL(urlString)
+        var current = URL(resolveDownloadUrl(urlString))
         var redirects = 0
         while (true) {
             val connection = current.openConnection() as HttpURLConnection
@@ -352,6 +421,19 @@ object UpdateManager {
             connection.connectTimeout = TIMEOUT_MS
             connection.readTimeout = TIMEOUT_MS
             connection.setRequestProperty("Accept", "application/vnd.github+json")
+            connection.setRequestProperty("User-Agent", USER_AGENT)
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
+            return connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun getText(requestUrl: String): String? {
+        val connection = URL(requestUrl).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = TIMEOUT_MS
+            connection.readTimeout = TIMEOUT_MS
             connection.setRequestProperty("User-Agent", USER_AGENT)
             if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
             return connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }

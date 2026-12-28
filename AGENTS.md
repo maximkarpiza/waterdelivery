@@ -33,6 +33,7 @@
 ## Публикация
 
 - Push в `origin/main` и релиз на GitHub разрешено делать после каждой правки без отдельного подтверждения (явное разрешение пользователя для этого проекта).
+- Релизы (Windows Setup + Android APK + `latest.json`) публиковать **и на GitHub, и в публичную папку Яндекс.Диска** `disk:/WaterDelivery` на равных (`scripts/publish-yandex.ps1`, вызывается из `scripts/publish-release.ps1`). Ключ и публичная ссылка — `~/.config/waterdelivery/yandex-disk.json` (в git не коммитить).
 
 ## Версия
 

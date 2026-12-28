@@ -25,7 +25,7 @@
 
 ## Сеть
 
-- Клиент ходит только по HTTPS/TLS: PostgreSQL (rustls), GitHub API (`api.github.com`, загрузка — только доверенные домены GitHub), Geoapify/Photon/Nominatim/OSRM, Google Apps Script (мост). Ссылка на установщик обновления проверяется на домены `github.com` и `*.githubusercontent.com`, схема только `https`.
+- Клиент ходит только по HTTPS/TLS: PostgreSQL (rustls), публичный API Яндекс.Диска (`cloud-api.yandex.net`, публичная папка релизов), GitHub API (`api.github.com`, загрузка — только доверенные домены GitHub), Geoapify/Photon/Nominatim/OSRM, Google Apps Script (мост). Ссылка на установщик обновления проверяется на домены `github.com` и `*.githubusercontent.com`, либо на внутреннюю схему `yandex://<безопасное имя файла>` (разрешается в ссылку через публичный API Яндекса); прочие схемы и домены отклоняются. OAuth-токен Яндекс.Диска хранится только у сборщика релизов в `~/.config/waterdelivery/yandex-disk.json` и в приложение не попадает.
 - В Windows-сборке `usesCleartextTraffic` не используется; на Android debug-сборка допускает cleartext для отладки, release — нет.
 
 ## Риски и рекомендации

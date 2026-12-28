@@ -8,7 +8,7 @@
 | Клиент Windows/Android | `src-tauri/src/*.rs`, `src/`                                                | Rust 1.98, Tauri 2.13, sqlx 0.8 (rustls), rusqlite 0.32 (bundled), React 19 + TypeScript + Vite 7 | Единое ядро (состояние, синхронизация, офлайн-очередь, маршруты, обновления) и интерфейс               |
 | Маршрутизация          | `src-tauri/src/autoroute.rs`, `crates/routing/`, `src-tauri/src/routesort/` | Geoapify, Photon, Nominatim, OSRM; SQLite-кэши                                                    | Авто-маршрут заказов и планировщик «Маршруты» (рейсы, карта, уточнение адресов, синонимы)              |
 | Android-натив          | `src-tauri/gen/android/`                                                    | Kotlin/Java, WorkManager, SQLite, JNI (`libwaterdelivery_lib.so`)                                 | Звонки, контакты, уведомления, виджеты, фоновая синхронизация, обновление APK, тема, dial              |
-| Обновления             | `src-tauri/src/update.rs` (Windows), `update/UpdateManager.kt` (Android)    | GitHub Releases API                                                                               | Проверка, скачивание (Windows — с Range-докачкой), установка                                           |
+| Обновления             | `src-tauri/src/update.rs` (Windows), `update/UpdateManager.kt` (Android)    | Яндекс.Диск `latest.json` (основной), GitHub Releases API (запасной)                              | Проверка, скачивание (Windows — с Range-докачкой), установка                                           |
 
 Собственного HTTP API-сервера нет: клиенты подключаются к PostgreSQL напрямую под ролью `wd_client` и вызывают только функции `api.*` (схема `sync` напрямую недоступна).
 
@@ -76,6 +76,6 @@ client_state.db (SQLite, WAL, %APPDATA%\ru.ordercontrol.waterdelivery | /data/us
 | `calls.rs`                        | Черновики звонков, `auto_orders_from_calls`, `send/update/copy/delete_call_draft`, `sync_calls`, `sync_shared_calls`, `calls_cache`                          |
 | `bridge.rs`                       | Отправка заказов в Google Таблицу (Android)                                                                                                                  |
 | `native.rs`                       | Tauri-плагин `water-native` и уведомления/виджеты Android                                                                                                    |
-| `update.rs`                       | Обновление Windows (GitHub Releases, докачка, установка NSIS)                                                                                                |
+| `update.rs`                       | Обновление Windows (Яндекс.Диск / GitHub Releases, докачка, установка NSIS)                                                                                  |
 | `autoroute.rs`, `crates/routing/` | Авто-маршрут                                                                                                                                                 |
 | `routesort/`                      | Планировщик «Маршруты» (models, parser, store, geocode, osrm, tsp, address, nearby, positioned, settings, plan, service)                                     |

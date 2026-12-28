@@ -2,7 +2,7 @@
 
 Единое настольное (Windows) и мобильное (Android) приложение для автоматизации доставки воды: заказы и канбан, адреса и районы, касса/зарплата/отчёты, планировщик рейсов, звонки и черновики заказов, сотрудники и доступы. Клиенты работают с облачной PostgreSQL (Amvera, `api.*`) через журнал операций с локальной SQLite-копией и очередью мутаций — приложение продолжает работать без сети.
 
-Версия 1.0.28. Переписывание Go + Wails 3 v0.2.81 на Rust + Tauri 2 с новым интерфейсом (React + TypeScript + Vite). Функциональная спецификация — в `docs/research/` (отчёты по исходному Go-проекту).
+Версия 1.0.29. Переписывание Go + Wails 3 v0.2.81 на Rust + Tauri 2 с новым интерфейсом (React + TypeScript + Vite). Функциональная спецификация — в `docs/research/` (отчёты по исходному Go-проекту).
 
 ## Структура
 
@@ -53,7 +53,8 @@ npm run tauri android build -- --debug --apk --target aarch64 --target x86_64
 ## Репозиторий и обновления
 
 - GitHub: <https://github.com/maximkarpiza/waterdelivery> (ветка `main`, релизы `v<версия>`).
-- Автообновления Windows (`src-tauri/src/update.rs`) и Android (`UpdateManager.kt`) берут последний релиз из GitHub Releases: установщик `WaterDelivery-Setup-<версия>.exe` и APK `WaterDelivery-<версия>.apk`.
+- Зеркало релизов: публичная папка Яндекс.Диска <https://yadi.sk/d/s8ZG5O-2b3ELjQ> (`latest.json`, установщик `WaterDelivery-Setup-<версия>.exe`, APK `WaterDelivery-<версия>.apk`).
+- Автообновления Windows (`src-tauri/src/update.rs`) и Android (`UpdateManager.kt`) сначала проверяют Яндекс.Диск (`latest.json`), при недоступности — GitHub Releases; файлы скачиваются с того же источника.
 - Публикация релиза: `pwsh -File scripts\publish-release.ps1 -Version 1.0.1` (после `npm run tauri build` и сборки APK, артефакты кладутся в `bin/`).
 - Первый релиз — `v1.0.0`; история Go/Wails-версии в репозиторий не входит (архив сохранён локально в `~/.config/waterdelivery/archive/`).
 

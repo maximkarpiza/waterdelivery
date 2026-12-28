@@ -8,6 +8,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const GITHUB_REPO: &str = "maximkarpiza/waterdelivery";
+const YANDEX_PUBLIC_URL: &str = "https://yadi.sk/d/s8ZG5O-2b3ELjQ";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone)]
@@ -101,6 +102,73 @@ fn pick_windows_asset<'a>(tag: &str, assets: &'a [Value]) -> Option<&'a Value> {
     })
 }
 
+fn pct_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+async fn resolve_yandex_file(client: &reqwest::Client, path: &str) -> Result<String, String> {
+    let url = format!(
+        "https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key={}&path={}",
+        pct_encode(YANDEX_PUBLIC_URL),
+        pct_encode(path)
+    );
+    let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Яндекс.Диск: HTTP {}", resp.status().as_u16()));
+    }
+    let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let href = field_text(&v, "href");
+    if href.trim().is_empty() {
+        return Err("Яндекс.Диск: нет ссылки на файл".into());
+    }
+    Ok(href)
+}
+
+async fn fetch_yandex_release() -> Result<Value, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let href = resolve_yandex_file(&client, "/latest.json").await?;
+    let resp = client
+        .get(href)
+        .header("User-Agent", format!("WaterDelivery (windows) {}", APP_VERSION))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Яндекс.Диск: HTTP {}", resp.status().as_u16()));
+    }
+    let m: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let version = field_text(&m, "version").trim().trim_start_matches(['v', 'V']).to_string();
+    if version.is_empty() {
+        return Err("Яндекс.Диск: нет версии в latest.json".into());
+    }
+    let w = m.get("windows").cloned().unwrap_or(Value::Null);
+    let name = field_text(&w, "name").trim().to_string();
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Err("Яндекс.Диск: нет установщика Windows в latest.json".into());
+    }
+    let size = field_int(&w, "size");
+    let notes = field_text(&m, "body").trim().to_string();
+    Ok(json!({
+        "tag_name": format!("v{}", version),
+        "body": notes,
+        "assets": [{
+            "name": name,
+            "size": size,
+            "browser_download_url": format!("yandex://{}", name),
+        }]
+    }))
+}
+
 async fn fetch_latest_release() -> Result<Value, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -120,6 +188,12 @@ async fn fetch_latest_release() -> Result<Value, String> {
 }
 
 fn safe_asset_url(raw: &str) -> Result<(), String> {
+    if let Some(name) = raw.strip_prefix("yandex://") {
+        if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+            return Err("небезопасное имя файла".into());
+        }
+        return Ok(());
+    }
     let u = url::Url::parse(raw).map_err(|e| e.to_string())?;
     if u.scheme() != "https" {
         return Err("небезопасная ссылка".into());
@@ -133,9 +207,12 @@ fn safe_asset_url(raw: &str) -> Result<(), String> {
 
 pub async fn check_update() -> Value {
     let current = APP_VERSION;
-    let release = match fetch_latest_release().await {
+    let release = match fetch_yandex_release().await {
         Ok(r) => r,
-        Err(e) => return json!({"available": false, "status": "error", "error": e}),
+        Err(_) => match fetch_latest_release().await {
+            Ok(r) => r,
+            Err(e) => return json!({"available": false, "status": "error", "error": e}),
+        },
     };
     let tag = field_text(&release, "tag_name").trim().trim_start_matches(['v', 'V']).to_string();
     if tag.is_empty() || compare_versions(&tag, current) <= 0 {
@@ -224,7 +301,7 @@ fn finish_download(info: &Value, part: &PathBuf, final_path: &PathBuf) {
 }
 
 async fn download_loop(info: Value, part: PathBuf, final_path: PathBuf) {
-    let url = field_text(&info, "assetUrl");
+    let raw_url = field_text(&info, "assetUrl");
     let size = field_int(&info, "sizeBytes");
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(25))
@@ -237,6 +314,22 @@ async fn download_loop(info: Value, part: PathBuf, final_path: PathBuf) {
             finish_download(&info, &part, &final_path);
             return;
         }
+        let url = if let Some(name) = raw_url.strip_prefix("yandex://") {
+            match resolve_yandex_file(&client, &format!("/{}", name)).await {
+                Ok(h) => h,
+                Err(e) => {
+                    failures += 1;
+                    if failures >= 5 {
+                        set_progress("error", existing, size, &e);
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_secs((failures + 1) as u64)).await;
+                    continue;
+                }
+            }
+        } else {
+            raw_url.clone()
+        };
         let mut req = client.get(&url).header("User-Agent", "WaterDelivery update");
         if existing > 0 {
             req = req.header("Range", format!("bytes={}-", existing));

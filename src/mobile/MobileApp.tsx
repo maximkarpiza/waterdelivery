@@ -2111,8 +2111,8 @@ export function MobileApp() {
             <div className="m-panel">
               <div className="m-panel-title">Обновление приложения</div>
               <p className="m-lead">
-                Скачает последний релиз с GitHub и запустит установку — в том
-                числе поверх уже установленной версии.
+                Скачает последний релиз с Яндекс.Диска (или GitHub) и запустит
+                установку — в том числе поверх уже установленной версии.
               </p>
               {isAndroidRuntime() && installPermGranted !== null && (
                 <div className="mb8">
