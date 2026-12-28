@@ -203,11 +203,17 @@ async fn dispatch(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Val
         "send_call_draft" => {
             let _g = sync_gate().lock().await;
             let id = arg_str(&args, 0);
-            c.send_call_draft(&id).await
+            let res = c.send_call_draft(&id).await;
+            drop(_g);
+            wake_sync();
+            res
         }
         "send_all_call_drafts" => {
             let _g = sync_gate().lock().await;
-            c.send_all_call_drafts().await
+            let res = c.send_all_call_drafts().await;
+            drop(_g);
+            wake_sync();
+            res
         }
         "update_call_draft" => {
             let data = arg(&args, 0);
@@ -398,11 +404,19 @@ pub extern "system" fn Java_ru_ordercontrol_waterdelivery_sync_NativeSync_sync(
         Ok(rt) => rt,
         Err(_) => return -1,
     };
-    if runtime.block_on(client.sync_journal()) {
-        1
-    } else {
-        -1
+    if !runtime.block_on(client.sync_journal()) {
+        return -1;
     }
+    if let Some(snap) = client.snapshot.clone() {
+        let me = snap.get("me").cloned().unwrap_or(json!({}));
+        if util::is_dispatcher_user(&me) {
+            let bridge_ok = runtime.block_on(crate::bridge::flush_order_bridge(&snap, &client.db_path));
+            if !bridge_ok {
+                return -1;
+            }
+        }
+    }
+    1
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
