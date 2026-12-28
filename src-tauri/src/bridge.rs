@@ -49,6 +49,14 @@ pub fn enqueue_bridge_orders(db_path: &Path, rows: &[(String, String)]) {
             continue;
         }
         if let Ok(v) = serde_json::from_str::<Value>(data) {
+            // В Google Таблицу уходят только заказы, отправленные из черновика звонка.
+            let draft = field_bool(&v, "callAuto")
+                || v.get("_full")
+                    .map(|f| field_bool(f, "callAuto"))
+                    .unwrap_or(false);
+            if !draft {
+                continue;
+            }
             let id = field_text(&v, "id");
             if !id.is_empty() {
                 ids.insert(id);
@@ -120,6 +128,7 @@ pub async fn flush_order_bridge(snapshot: &Value, db_path: &Path) -> bool {
             || field_text(o, "status") == "cancelled"
             || id.starts_with("imp-")
             || field_text(o, "createdBy").trim() == "import"
+            || !field_bool(o, "callAuto")
         {
             skipped.push(id);
             continue;
