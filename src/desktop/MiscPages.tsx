@@ -28,7 +28,7 @@ import { Empty, Select, WaitDots } from "../ui";
 export function CallsPage() {
   const st = useStore();
   const snap = st.snap as Snapshot;
-  const calls = (snap.calls || []) as CallItem[];
+  const calls = (snap.calls || []).filter((c) => !c.deleted) as CallItem[];
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [onlyUnprocessed, setOnlyUnprocessed] = useState(false);

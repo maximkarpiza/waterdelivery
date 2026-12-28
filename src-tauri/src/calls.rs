@@ -1060,7 +1060,7 @@ impl Client {
             return;
         }
         let fetch_now = now_ms();
-        let force_fetch = force || fetch_now - self.kv_int("calls_shared_fetch_at") >= 5 * 60 * 1000;
+        let force_fetch = force || fetch_now - self.kv_int("calls_shared_fetch_at") >= 20 * 1000;
         if !force_fetch {
             if !read_call_callbacks(&self.data_dir).is_empty() {
                 if let Ok(pool) = self.ensure_pool().await {

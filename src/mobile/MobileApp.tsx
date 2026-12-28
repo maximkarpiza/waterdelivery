@@ -826,12 +826,17 @@ export function MobileApp() {
     if (!isUnresolvedMissed(c) && !c.sharedId) return;
     const ok = await st.confirm({
       title: "Удалить пропущенный звонок?",
-      text: "Заказ по нему не будет создан, у всех диспетчеров он тоже исчезнет.",
+      text: "Заказ по нему не будет создан, звонок удалится на всех устройствах (включая остальных диспетчеров).",
       okLabel: "Удалить",
       danger: true,
     });
     if (!ok) return;
     try {
+      const cloudId =
+        c.sharedId ||
+        (myId && Number(c.localId || 0) > 0 && Number(c.incomingAt || 0) > 0
+          ? `${myId}:${Number(c.localId)}:${Number(c.incomingAt)}`
+          : "");
       if (isLocalCall(c)) {
         const res = await nativeCall<any>("deleteCall", {
           id: Number(c.localId),
@@ -841,8 +846,8 @@ export function MobileApp() {
           return;
         }
       }
-      if (c.sharedId) {
-        const res = await st.call<any>("ack_call", c.sharedId, "delete");
+      if (cloudId) {
+        const res = await st.call<any>("ack_call", cloudId, "delete");
         if (res?.ok === false) {
           st.toast(res.error || "Не удалось удалить звонок");
           return;
@@ -851,6 +856,7 @@ export function MobileApp() {
       }
       st.toast("Пропущенный звонок удалён");
       await loadCalls();
+      void st.doSync();
     } catch {
       st.toast("Не удалось удалить звонок");
     }
