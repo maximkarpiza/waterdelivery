@@ -102,12 +102,17 @@ pub async fn notify_snapshot_changes(app: Option<AppHandle>, old: Option<&Value>
         let Some(app) = app else { return };
         use std::collections::HashMap;
         let mut old_status: HashMap<String, String> = HashMap::new();
+        let mut old_courier: HashMap<String, String> = HashMap::new();
         let mut old_ids = std::collections::HashSet::new();
         if let Some(prev) = old.and_then(|v| v.get("orders")).and_then(Value::as_array) {
             for o in prev {
                 if let Some(id) = o.get("id").and_then(Value::as_str) {
                     old_ids.insert(id.to_string());
                     old_status.insert(id.to_string(), o.get("status").and_then(Value::as_str).unwrap_or("").to_string());
+                    old_courier.insert(
+                        id.to_string(),
+                        o.get("courierId").and_then(Value::as_str).unwrap_or("").to_string(),
+                    );
                 }
             }
         }
@@ -149,6 +154,65 @@ pub async fn notify_snapshot_changes(app: Option<AppHandle>, old: Option<&Value>
                 )
                 .await;
                 sent += 1;
+            }
+
+            // Отправка отменена / заказ снят с курьера / удалён — сообщаем курьеру.
+            let mut cancelled = 0;
+            for o in &orders {
+                if cancelled >= 3 {
+                    break;
+                }
+                let id = o.get("id").and_then(Value::as_str).unwrap_or("");
+                if id.is_empty() {
+                    continue;
+                }
+                if old_courier.get(id).map(|s| s.as_str()) != Some(me_id) {
+                    continue;
+                }
+                let prev = old_status.get(id).map(|s| s.as_str()).unwrap_or("");
+                if !matches!(prev, "sent" | "viewed" | "received") {
+                    continue;
+                }
+                let deleted = o.get("deleted").and_then(Value::as_bool) == Some(true);
+                let status = o.get("status").and_then(Value::as_str).unwrap_or("");
+                let courier = o.get("courierId").and_then(Value::as_str).unwrap_or("");
+                if !deleted
+                    && courier == me_id
+                    && matches!(status, "sent" | "viewed" | "received" | "delivered")
+                {
+                    continue;
+                }
+                let mut parts: Vec<String> = Vec::new();
+                if let Some(addr) = o
+                    .get("addressText")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    parts.push(addr.to_string());
+                }
+                if let Some(b) = o.get("bottles").and_then(Value::as_i64).filter(|b| *b > 0) {
+                    parts.push(format!("{} бут.", b));
+                }
+                let body = if parts.is_empty() {
+                    "Заказ снят с вашего маршрута".to_string()
+                } else {
+                    format!("{} — заказ снят с маршрута", parts.join(" · "))
+                };
+                let nid = {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    id.hash(&mut h);
+                    5000 + (h.finish() % 1000) as i64
+                };
+                let _ = notify(
+                    Some(app.clone()),
+                    "Отправка заказа отменена".to_string(),
+                    body,
+                    Some(nid),
+                )
+                .await;
+                cancelled += 1;
             }
         }
 
