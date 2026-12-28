@@ -525,6 +525,15 @@ impl Client {
                 return;
             }
         }
+        // Перед сменой пароля/логина обновляем список сотрудников, чтобы ключ
+        // считался от актуального логина (он мог измениться на другом устройстве).
+        if !is_create && (!orig_password.is_empty() || orig_has_login) {
+            let _ = self.sync_journal().await;
+            if self.cfg.token.is_empty() {
+                self.last_err = "нет доступа".into();
+                return;
+            }
+        }
         // Подготовка ключа входа (PBKDF2 на клиенте) и шифрованного пароля для vault.
         let old_user = if is_create {
             None

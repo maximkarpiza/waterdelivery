@@ -99,9 +99,7 @@ export function StaffPage() {
       st.toast("Пароль ещё не загружен — нажмите «Новый пароль»");
       return;
     }
-    const who =
-      u.id === "u-admin" ? `Логин: ${u.login || "admin"}` : `Имя: ${u.name}`;
-    const text = `WaterDelivery\n${who}\nПароль: ${pw}`;
+    const text = `WaterDelivery\nЛогин: ${u.login || u.name}\nИмя: ${u.name}\nПароль: ${pw}`;
     try {
       await navigator.clipboard.writeText(text);
       st.toast("Данные для входа скопированы");
@@ -216,7 +214,7 @@ export function StaffPage() {
         st.toast("Сотрудник сохранён");
       } else {
         st.toast(
-          `Сотрудник создан. Вход: ${form.name.trim()}, пароль: ${form.password}`,
+          `Сотрудник создан. Логин: ${loginValue}, пароль: ${form.password}`,
         );
       }
       await reloadPasswords();

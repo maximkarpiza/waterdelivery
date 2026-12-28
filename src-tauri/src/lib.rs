@@ -347,13 +347,19 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 loop {
+                    let mut ok = true;
                     if let Ok(shared) = ensure_client(&handle) {
                         let mut c = shared.lock().await;
                         if !c.cfg.token.is_empty() {
-                            c.sync_journal().await;
+                            ok = c.sync_journal().await;
+                            if c.cfg.token.is_empty() {
+                                ok = true;
+                            }
                         }
                     }
-                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    // после сетевой ошибки пробуем чаще, чтобы связь сама восстановилась
+                    let delay = if ok { 30 } else { 5 };
+                    tokio::time::sleep(Duration::from_secs(delay)).await;
                 }
             });
             Ok(())

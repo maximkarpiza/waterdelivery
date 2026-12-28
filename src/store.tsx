@@ -293,6 +293,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [applyState, syncing, toast]);
 
+  // при возврате в приложение и появлении сети сразу синхронизируемся, не ждём таймер
+  useEffect(() => {
+    const syncNow = () => {
+      if (!stateRef.current.hasToken) return;
+      if (document.visibilityState === "visible") void doSync();
+    };
+    const onOnline = () => syncNow();
+    const onVisible = () => syncNow();
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [doSync]);
+
   const mutate = useCallback(
     async (entity: string, data: Record<string, any>): Promise<AppState> => {
       mutationSerial.current++;

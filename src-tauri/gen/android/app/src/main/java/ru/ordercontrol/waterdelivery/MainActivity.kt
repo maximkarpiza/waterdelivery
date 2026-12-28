@@ -1,11 +1,13 @@
 package ru.ordercontrol.waterdelivery
 
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import ru.ordercontrol.waterdelivery.native.NativeLifecycle
 
 class MainActivity : TauriActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         try {
             NativeLifecycle.onCreate(this)
         } catch (_: Throwable) {

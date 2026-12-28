@@ -204,7 +204,11 @@ export function AuthScreen() {
                 className="input"
                 value={login}
                 onChange={(e) => setLogin(e.target.value)}
-                placeholder={mode === "admin" ? "admin" : "Например, Максим"}
+                placeholder={
+                  mode === "admin"
+                    ? "admin"
+                    : "Имя или логин (например, Сергей)"
+                }
                 autoComplete="username"
                 autoCapitalize="none"
                 autoFocus
