@@ -323,7 +323,13 @@ impl Client {
                     }
                 }
                 let normalized = ops::normalize_order_input(data, &state, &me, existing.as_ref())?;
-                patch = ops::build_patch(&normalized, existing.as_ref(), &[]);
+                let mut p = ops::build_patch(&normalized, existing.as_ref(), &[]);
+                // Полный снимок заказа в операции: курьер мог не иметь заказа в своём
+                // отфильтрованном снимке и получил бы только частичный патч без адреса.
+                if let Some(obj) = p.as_object_mut() {
+                    obj.insert("_full".into(), normalized);
+                }
+                patch = p;
                 entity_id = id;
             }
             "address" => {
@@ -1070,6 +1076,23 @@ impl Client {
         let mut applied = self.kv_int("appliedSeq");
         let mut state = self.snapshot.clone().unwrap_or_else(empty_state);
         let mut bootstrap = self.snapshot.is_none();
+        if !bootstrap {
+            // Старые операции приходили патчами: у курьера могли остаться заказы
+            // без адреса. Перечитываем отфильтрованный снимок с полными заказами.
+            let corrupt = state
+                .get("orders")
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter().any(|o| {
+                        !bool_of(field(o, "deleted"))
+                            && field_text(o, "addressText").trim().is_empty()
+                    })
+                })
+                .unwrap_or(false);
+            if corrupt {
+                bootstrap = true;
+            }
+        }
         let mut last_me: Option<Value> = None;
         let mut last_users: Option<Value> = None;
         let mut last_server: i64 = 0;

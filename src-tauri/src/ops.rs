@@ -174,14 +174,27 @@ fn apply_order_patch(state: &mut Value, data: &Value, op: &SyncOp) {
     }
     let idx = find_entity_index(&orders, &id);
     let created = idx.is_none();
+    let full = data.get("_full").filter(|v| v.is_object()).cloned();
     let mut order = match idx {
         Some(i) => orders[i].clone(),
-        None => json!({"id": id}),
+        None => full.clone().unwrap_or_else(|| json!({"id": id})),
     };
+    if let Some(full_obj) = full.as_ref().and_then(Value::as_object) {
+        if let Some(obj) = order.as_object_mut() {
+            for (k, v) in full_obj {
+                if k == "_full" || k == "history" || k == "_log" {
+                    continue;
+                }
+                if !obj.contains_key(k) {
+                    obj.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
     let mut changed: Map<String, Value> = Map::new();
     if let Some(obj) = data.as_object() {
         for (k, v) in obj {
-            if k == "history" || k == "_log" {
+            if k == "history" || k == "_log" || k == "_full" {
                 continue;
             }
             set_field(&mut order, k, v.clone());
