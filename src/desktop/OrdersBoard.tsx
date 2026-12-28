@@ -729,6 +729,8 @@ export function OrdersBoard() {
     });
     void ordered;
     void existing;
+    // Сразу показываем перенос в UI, не дожидаясь записи в БД и синхронизации.
+    for (const it of items) st.optimisticOrder(it.data as any);
     await st.mutateBatch(items);
     if (colId !== "new" && colId !== fromCol) {
       const name = couriers.find((c) => c.id === colId)?.name || "курьер";
@@ -770,6 +772,7 @@ export function OrdersBoard() {
       }
       return { entity: "order", data };
     });
+    for (const it of items) st.optimisticOrder(it.data as any);
     await st.mutateBatch(items);
     const name = couriers.find((c) => c.id === courierId)?.name;
     st.toast(

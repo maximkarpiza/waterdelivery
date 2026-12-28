@@ -124,8 +124,10 @@ async fn dispatch(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Val
             c.logout().await
         }
         "sync" => {
-            let _g = sync_gate().lock().await;
-            c.sync().await
+            if !c.cfg.token.is_empty() {
+                wake_sync();
+            }
+            c.state()
         }
         "mutate" => {
             let entity = arg_str(&args, 0);
@@ -153,6 +155,8 @@ async fn dispatch(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Val
             } else {
                 None
             };
+            let mut batch: Vec<(String, Value)> = Vec::new();
+            let mut batch_err: Option<String> = None;
             for item in items {
                 let entity = util::field_text(&item, "entity");
                 let data = item.get("data").cloned().unwrap_or(Value::Null);
@@ -160,16 +164,29 @@ async fn dispatch(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Val
                     continue;
                 }
                 if entity == "user" || entity == "user_create" {
+                    if !batch.is_empty() {
+                        if let Err(e) = c.enqueue_mutations_batch(&batch) {
+                            batch_err = Some(e);
+                            batch.clear();
+                            break;
+                        }
+                        batch.clear();
+                    }
                     c.mutate_user(&entity, &data).await;
                     continue;
                 }
-                if let Err(e) = c.enqueue_mutation(&entity, &data) {
-                    c.last_err = e;
-                    drop(gate);
-                    return Ok(c.state());
+                batch.push((entity, data));
+            }
+            if batch_err.is_none() && !batch.is_empty() {
+                if let Err(e) = c.enqueue_mutations_batch(&batch) {
+                    batch_err = Some(e);
                 }
             }
             drop(gate);
+            if let Some(e) = batch_err {
+                c.last_err = e;
+                return Ok(c.state());
+            }
             wake_sync();
             c.state()
         }
@@ -405,6 +422,17 @@ pub fn run() {
                         if let Ok(mut w) = Client::new(&dir, Some(handle.clone())) {
                             if !w.cfg.token.is_empty() {
                                 ok = w.sync_journal().await;
+                                if !w.cfg.token.is_empty() && ok {
+                                    if let Some(snap) = w.snapshot.clone() {
+                                        let me = snap.get("me").cloned().unwrap_or(json!({}));
+                                        if util::is_dispatcher_user(&me) {
+                                            let bridge_ok = crate::bridge::flush_order_bridge(&snap, &w.db_path).await;
+                                            if !bridge_ok {
+                                                ok = false;
+                                            }
+                                        }
+                                    }
+                                }
                                 if w.cfg.token.is_empty() {
                                     ok = true;
                                 }

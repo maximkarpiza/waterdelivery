@@ -430,17 +430,24 @@ export function MobileApp() {
     [settings.send_batch_size],
   );
   const myBatchLimit = batchLimits[myId] || 0;
-  const courierOrders = useMemo(() => {
-    const byRoute = dayOrders
-      .filter(
-        (o) =>
-          o.courierId === myId &&
-          ["sent", "received", "viewed", "delivered"].includes(o.status || ""),
-      )
-      .slice()
-      .sort((a, b) => (a.routeSeq || 999) - (b.routeSeq || 999));
-    return courierVisibleOrders(byRoute, myBatchLimit);
-  }, [dayOrders, myId, myBatchLimit]);
+  const allCourierOrders = useMemo(
+    () =>
+      dayOrders
+        .filter(
+          (o) =>
+            o.courierId === myId &&
+            ["sent", "received", "viewed", "delivered"].includes(
+              o.status || "",
+            ),
+        )
+        .slice()
+        .sort((a, b) => (a.routeSeq || 999) - (b.routeSeq || 999)),
+    [dayOrders, myId],
+  );
+  const courierOrders = useMemo(
+    () => courierVisibleOrders(allCourierOrders, myBatchLimit),
+    [allCourierOrders, myBatchLimit],
+  );
   const courierRoute = useMemo(() => {
     let bottles = 0;
     for (const o of courierOrders)
@@ -1737,6 +1744,16 @@ export function MobileApp() {
             <div className="m-todayline">
               Сегодня · {fmtDateRu(today)} · {weekdayLabel(today)}
             </div>
+            {myBatchLimit > 0 && allCourierOrders.length > 0 && (
+              <div className="m-route-limit">
+                <span>
+                  Всего назначено: <b>{allCourierOrders.length}</b>
+                </span>
+                <span className="dim">
+                  показано {courierOrders.length} · лимит {myBatchLimit}
+                </span>
+              </div>
+            )}
             {courierOrders.length === 0 ? (
               <div className="m-empty">
                 <Empty

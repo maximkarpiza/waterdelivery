@@ -338,12 +338,40 @@ impl Client {
 
     /// Добавляет мутацию в outbox (патч изменённых полей).
     pub fn enqueue_mutation(&mut self, entity: &str, data: &Value) -> Result<(), String> {
+        let mut state = self.current_state();
+        let conn = self.conn()?;
+        self.enqueue_mutation_with(entity, data, &mut state, &conn, now_ms())
+    }
+
+    /// Пакетная постановка мутаций: один снимок состояния, одна транзакция SQLite.
+    pub fn enqueue_mutations_batch(&mut self, items: &[(String, Value)]) -> Result<(), String> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let mut state = self.current_state();
+        let mut conn = self.conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let now = now_ms();
+        for (entity, data) in items {
+            self.enqueue_mutation_with(entity, data, &mut state, &tx, now)?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        self.last_err.clear();
+        Ok(())
+    }
+
+    fn enqueue_mutation_with(
+        &mut self,
+        entity: &str,
+        data: &Value,
+        state: &mut Value,
+        conn: &Connection,
+        now: i64,
+    ) -> Result<(), String> {
         if !data.is_object() {
             return Err("некорректные данные мутации".into());
         }
-        let mut state = self.current_state();
         let me = state.get("me").cloned().unwrap_or(json!({}));
-        let now = now_ms();
         let entity_id: String;
         let patch: Value;
 
@@ -522,15 +550,23 @@ impl Client {
         }
 
         let op_id = new_local_id("op");
-        let conn = self.conn()?;
         conn.execute(
             "INSERT INTO outbox_ops(op_id, entity, entity_id, data, hlc, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![op_id, entity, entity_id, patch.to_string(), now, now],
         )
         .map_err(|e| e.to_string())?;
+        let op = SyncOp {
+            seq: 0,
+            op_id,
+            entity: entity.to_string(),
+            data: patch,
+            author_id: field_text(&me, "id"),
+            author_name: field_text(&me, "name"),
+            at: now,
+            hlc: now,
+        };
+        let _ = ops::apply_op_to_state(state, &op, None);
         self.last_err.clear();
-        let _ = &mut state;
-        let _ = me;
         Ok(())
     }
 
@@ -1219,6 +1255,12 @@ impl Client {
         self.snapshot = Some(state.clone());
         self.kv_set("snapshot", &state.to_string());
         self.kv_set_int("appliedSeq", applied);
+        {
+            let me = state.get("me").cloned().unwrap_or(json!({}));
+            if is_dispatcher_user(&me) && !bridge_rows.is_empty() {
+                crate::bridge::enqueue_bridge_orders(&self.db_path, &bridge_rows);
+            }
+        }
         // Удаляем отправленные операции только после сохранения нового снимка,
         // чтобы UI между делом не увидел снимок без ещё не применённой правки.
         if !done_op_ids.is_empty() {
@@ -1259,8 +1301,6 @@ impl Client {
         }
 
         crate::native::notify_snapshot_changes(self.app.clone(), old_snapshot.as_ref(), &state).await;
-        #[cfg(target_os = "android")]
-        crate::bridge::bridge_orders_after_sync(self.app.clone(), &state, &bridge_rows);
         self.sync_calls().await;
         self.sync_shared_calls(false).await;
         crate::native::refresh_widgets(self.app.clone()).await;
