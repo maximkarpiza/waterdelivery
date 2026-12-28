@@ -41,6 +41,7 @@ pub struct Client {
     pub app: Option<AppHandle>,
     pub routesort: Option<crate::routesort::RouteSort>,
     pub org_key: Option<[u8; 32]>,
+    pub worker_sync_seen: String,
 }
 
 impl Client {
@@ -70,12 +71,51 @@ impl Client {
             cfg,
             snapshot,
             last_sync,
-            last_err: String::new(),
+            last_err: store::kv_get(&conn, "lastError").unwrap_or_default(),
             pool: None,
             app,
             routesort,
             org_key: None,
+            worker_sync_seen: store::kv_get(&conn, "workerSyncAt").unwrap_or_default(),
         })
+    }
+
+    /// Подхватить результаты фоновой синхронизации, выполненной отдельным клиентом.
+    pub fn refresh_from_db(&mut self) {
+        let marker = self.kv_get("workerSyncAt").unwrap_or_default();
+        if marker.is_empty() || marker == self.worker_sync_seen {
+            return;
+        }
+        self.worker_sync_seen = marker;
+        let mut cfg_changed = false;
+        if let Some(raw) = self.kv_get("config") {
+            if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                let url = field_text(&v, "dbUrl");
+                let token = field_text(&v, "token");
+                let offline = field_bool(&v, "offlineAdmin");
+                if url != self.cfg.db_url {
+                    self.cfg.db_url = url;
+                    cfg_changed = true;
+                }
+                self.cfg.token = token;
+                self.cfg.offline_admin = offline;
+            }
+        }
+        if cfg_changed {
+            self.reset_pool();
+        }
+        if let Some(raw) = self.kv_get("snapshot") {
+            if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                if v.is_object() {
+                    self.snapshot = Some(v);
+                }
+            }
+        }
+        self.last_sync = self
+            .kv_get("lastSync")
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        self.last_err = self.kv_get("lastError").unwrap_or_default();
     }
 
     pub fn conn(&self) -> Result<Connection, String> {
@@ -1007,6 +1047,7 @@ impl Client {
         };
         let mut bridge_rows: Vec<(String, String)> = Vec::new();
         let mut rejected_msg = String::new();
+        let mut done_op_ids: Vec<String> = Vec::new();
         if !pending.is_empty() {
             let payload: Vec<Value> = pending
                 .iter()
@@ -1052,14 +1093,9 @@ impl Client {
                     rejected.insert(op_id);
                 }
             }
-            if let Ok(mut conn) = self.conn() {
-                if let Ok(tx) = conn.transaction() {
-                    for r in &pending {
-                        if accepted.contains(&r.op_id) || rejected.contains(&r.op_id) {
-                            let _ = tx.execute("DELETE FROM outbox_ops WHERE op_id = ?1", params![r.op_id]);
-                        }
-                    }
-                    let _ = tx.commit();
+            for r in &pending {
+                if accepted.contains(&r.op_id) || rejected.contains(&r.op_id) {
+                    done_op_ids.push(r.op_id.clone());
                 }
             }
             for r in &pending {
@@ -1183,6 +1219,18 @@ impl Client {
         self.snapshot = Some(state.clone());
         self.kv_set("snapshot", &state.to_string());
         self.kv_set_int("appliedSeq", applied);
+        // Удаляем отправленные операции только после сохранения нового снимка,
+        // чтобы UI между делом не увидел снимок без ещё не применённой правки.
+        if !done_op_ids.is_empty() {
+            if let Ok(mut conn) = self.conn() {
+                if let Ok(tx) = conn.transaction() {
+                    for op_id in &done_op_ids {
+                        let _ = tx.execute("DELETE FROM outbox_ops WHERE op_id = ?1", params![op_id]);
+                    }
+                    let _ = tx.commit();
+                }
+            }
+        }
         if self.kv_get("autoCallLastID").map(|s| s.trim().is_empty()).unwrap_or(true) {
             self.auto_orders_from_calls();
         }

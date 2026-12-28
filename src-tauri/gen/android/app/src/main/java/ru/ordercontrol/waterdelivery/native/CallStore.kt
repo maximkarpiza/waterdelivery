@@ -447,5 +447,5 @@ object CallStore {
         return array
     }
 
-    private const val RECENT_CALL_MS = 2 * 60 * 1000L
+    private const val RECENT_CALL_MS = 5 * 1000L
 }

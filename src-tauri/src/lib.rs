@@ -23,6 +23,28 @@ use tokio::sync::Mutex;
 type Shared = Arc<Mutex<Client>>;
 static CLIENT: OnceLock<Shared> = OnceLock::new();
 static CLIENT_INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static SYNC_GATE: OnceLock<Mutex<()>> = OnceLock::new();
+static SYNC_NOTIFY: OnceLock<tokio::sync::Notify> = OnceLock::new();
+
+fn sync_gate() -> &'static Mutex<()> {
+    SYNC_GATE.get_or_init(|| Mutex::new(()))
+}
+
+fn sync_notify() -> &'static tokio::sync::Notify {
+    SYNC_NOTIFY.get_or_init(tokio::sync::Notify::new)
+}
+
+/// Разбудить фоновую синхронизацию (не блокирует UI).
+pub fn wake_sync() {
+    sync_notify().notify_one();
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
 
 fn resolve_data_dir(app: &AppHandle) -> PathBuf {
     if let Ok(d) = std::env::var("WD_DATA_DIR") {
@@ -77,6 +99,7 @@ fn rs_error() -> Value {
 async fn dispatch(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Value, String> {
     let shared = ensure_client(app)?;
     let mut c = shared.lock().await;
+    c.refresh_from_db();
     let result = match method {
         "get_state" => c.state(),
         "get_state_stamp" => c.state_stamp(),
@@ -86,21 +109,33 @@ async fn dispatch(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Val
             c.save_config();
             c.state()
         }
-        "login" => c.login(&arg_str(&args, 0), &arg_str(&args, 1)).await,
-        "logout" => c.logout().await,
-        "sync" => c.sync().await,
+        "wake_sync" => {
+            if !c.cfg.token.is_empty() {
+                wake_sync();
+            }
+            json!({"ok": true})
+        }
+        "login" => {
+            let _g = sync_gate().lock().await;
+            c.login(&arg_str(&args, 0), &arg_str(&args, 1)).await
+        }
+        "logout" => {
+            let _g = sync_gate().lock().await;
+            c.logout().await
+        }
+        "sync" => {
+            let _g = sync_gate().lock().await;
+            c.sync().await
+        }
         "mutate" => {
             let entity = arg_str(&args, 0);
             let data = arg(&args, 1);
             if entity == "user" || entity == "user_create" {
+                let _g = sync_gate().lock().await;
                 c.mutate_user(&entity, &data).await;
             } else {
                 match c.enqueue_mutation(&entity, &data) {
-                    Ok(()) => {
-                        if !c.cfg.token.is_empty() {
-                            c.sync_journal().await;
-                        }
-                    }
+                    Ok(()) => wake_sync(),
                     Err(e) => c.last_err = e,
                 }
             }
@@ -109,6 +144,15 @@ async fn dispatch(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Val
         "mutate_batch" => {
             let list = arg(&args, 0);
             let items = list.as_array().cloned().unwrap_or_default();
+            let has_user = items.iter().any(|it| {
+                let e = util::field_text(it, "entity");
+                e == "user" || e == "user_create"
+            });
+            let gate = if has_user {
+                Some(sync_gate().lock().await)
+            } else {
+                None
+            };
             for item in items {
                 let entity = util::field_text(&item, "entity");
                 let data = item.get("data").cloned().unwrap_or(Value::Null);
@@ -121,28 +165,33 @@ async fn dispatch(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Val
                 }
                 if let Err(e) = c.enqueue_mutation(&entity, &data) {
                     c.last_err = e;
+                    drop(gate);
                     return Ok(c.state());
                 }
             }
-            if !c.cfg.token.is_empty() {
-                c.sync_journal().await;
-            }
+            drop(gate);
+            wake_sync();
             c.state()
         }
         "history" => c.history(),
         "refresh_history" => c.refresh_history_local(),
         "audit_log" => c.audit_log(),
         "refresh_calls" => {
+            let _g = sync_gate().lock().await;
             if !c.cfg.token.is_empty() {
                 c.sync_shared_calls(true).await;
             }
             c.state()
         }
         "send_call_draft" => {
+            let _g = sync_gate().lock().await;
             let id = arg_str(&args, 0);
             c.send_call_draft(&id).await
         }
-        "send_all_call_drafts" => c.send_all_call_drafts().await,
+        "send_all_call_drafts" => {
+            let _g = sync_gate().lock().await;
+            c.send_all_call_drafts().await
+        }
         "update_call_draft" => {
             let data = arg(&args, 0);
             c.update_call_draft(&data)
@@ -237,6 +286,7 @@ async fn dispatch(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Val
         },
         "refresh_calls_native" => c.state(),
         "ack_call" => {
+            let _g = sync_gate().lock().await;
             let id = arg_str(&args, 0);
             let action = arg_str(&args, 1);
             c.ack_shared_call(&id, &action).await
@@ -346,20 +396,30 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(500)).await;
+                let dir = resolve_data_dir(&handle);
                 loop {
                     let mut ok = true;
-                    if let Ok(shared) = ensure_client(&handle) {
-                        let mut c = shared.lock().await;
-                        if !c.cfg.token.is_empty() {
-                            ok = c.sync_journal().await;
-                            if c.cfg.token.is_empty() {
-                                ok = true;
+                    {
+                        // Отдельный клиент для сети: UI-команды не ждут сетевые запросы.
+                        let _g = sync_gate().lock().await;
+                        if let Ok(mut w) = Client::new(&dir, Some(handle.clone())) {
+                            if !w.cfg.token.is_empty() {
+                                ok = w.sync_journal().await;
+                                if w.cfg.token.is_empty() {
+                                    ok = true;
+                                }
                             }
+                            w.kv_set("lastError", &w.last_err);
+                            w.kv_set_int("workerSyncAt", now_ms());
                         }
                     }
                     // после сетевой ошибки пробуем чаще, чтобы связь сама восстановилась
                     let delay = if ok { 30 } else { 5 };
-                    tokio::time::sleep(Duration::from_secs(delay)).await;
+                    let sleep = tokio::time::sleep(Duration::from_secs(delay));
+                    tokio::select! {
+                        _ = sleep => {}
+                        _ = sync_notify().notified() => {}
+                    }
                 }
             });
             Ok(())

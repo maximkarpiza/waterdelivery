@@ -836,6 +836,22 @@ export function MobileApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, sharedCalls]);
 
+  // звонок мог записаться, пока приложение было свернуто в телефонной книге
+  useEffect(() => {
+    if (tab !== "drafts") return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void loadCalls();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadCalls();
+    }, 8000);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.clearInterval(timer);
+    };
+  }, [tab, loadCalls]);
+
   const openCalls = () => {
     setSheet({ type: "calls" });
     void loadCalls();
