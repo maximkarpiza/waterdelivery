@@ -217,6 +217,56 @@ export function MobileApp() {
 
   const goTab = (id: TabId) => setTab(id);
 
+  // свайп влево/вправо по контенту — переключение вкладок
+  const swipeRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const onMainTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) {
+      swipeRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      target.closest("input, textarea, select, [data-no-swipe], .m-sheet-bg")
+    ) {
+      swipeRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    swipeRef.current = { x: touch.clientX, y: touch.clientY, t: Date.now() };
+  };
+  const onMainTouchMove = (e: React.TouchEvent) => {
+    const s = swipeRef.current;
+    if (!s) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    const adx = Math.abs(touch.clientX - s.x);
+    const ady = Math.abs(touch.clientY - s.y);
+    if (ady > 24 && ady > adx) swipeRef.current = null;
+  };
+  const onMainTouchEnd = (e: React.TouchEvent) => {
+    const s = swipeRef.current;
+    swipeRef.current = null;
+    if (!s) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - s.x;
+    const dy = touch.clientY - s.y;
+    if (Date.now() - s.t > 900) return;
+    if (Math.abs(dx) < 70) return;
+    if (Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    const idx = tabs.findIndex((x) => x.id === tab);
+    if (idx < 0) return;
+    const nextIdx = dx < 0 ? idx + 1 : idx - 1;
+    if (nextIdx < 0 || nextIdx >= tabs.length) return;
+    goTab(tabs[nextIdx].id);
+    try {
+      navigator.vibrate?.(8);
+    } catch {
+      /* ignore */
+    }
+  };
+
   // ---------- даты ----------
   const [selectedDate, setSelectedDate] = useState<string>(() =>
     workday(today, holidays),
@@ -1254,7 +1304,15 @@ export function MobileApp() {
         </div>
       )}
 
-      <main className="m-main">
+      <main
+        className="m-main"
+        onTouchStart={onMainTouchStart}
+        onTouchMove={onMainTouchMove}
+        onTouchEnd={onMainTouchEnd}
+        onTouchCancel={() => {
+          swipeRef.current = null;
+        }}
+      >
         {/* ===================== ЗВОНКИ (ЧЕРНОВИКИ) ===================== */}
         {tab === "drafts" && (
           <div className="m-page">
