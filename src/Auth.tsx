@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import {
   ArrowRight,
   BarChart3,
+  Eye,
+  EyeOff,
   LockKeyhole,
   Map,
   Moon,
@@ -55,6 +57,7 @@ export function AuthScreen() {
   const [mode, setMode] = useState<"staff" | "admin">("staff");
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -210,15 +213,29 @@ export function AuthScreen() {
             </label>
             <label className="field">
               <span className="label">Пароль</span>
-              <input
-                className="input"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••"
-                autoComplete="current-password"
-                disabled={busy}
-              />
+              <span className="auth-pass">
+                <input
+                  className="input"
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••"
+                  autoComplete="current-password"
+                  disabled={busy}
+                />
+                <button
+                  type="button"
+                  className="auth-eye"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={
+                    showPassword ? "Скрыть пароль" : "Показать пароль"
+                  }
+                  title={showPassword ? "Скрыть пароль" : "Показать пароль"}
+                  tabIndex={-1}
+                >
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </span>
             </label>
             {error && (
               <div className="alert danger" role="alert">
