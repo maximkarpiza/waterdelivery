@@ -586,6 +586,19 @@ export function OrdersBoard() {
       mode: "new",
     });
   };
+  const openNewRef = useRef(openNew);
+  openNewRef.current = openNew;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "F8") return;
+      if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+      e.preventDefault();
+      if (document.querySelector(".modal, .m-sheet-bg")) return;
+      openNewRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const openEdit = (o: Order) => {
     setModal({ type: "new", initial: { ...o }, mode: "edit" });
@@ -938,7 +951,11 @@ export function OrdersBoard() {
         <button className="btn soft sm" onClick={() => setAutoRouteOpen(true)}>
           <Truck size={15} /> Авто-маршрут
         </button>
-        <button className="btn primary" onClick={() => openNew()}>
+        <button
+          className="btn primary"
+          onClick={() => openNew()}
+          title="Новый заказ (F8)"
+        >
           <Plus size={17} /> Новый заказ
         </button>
       </div>

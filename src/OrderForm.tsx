@@ -458,6 +458,60 @@ export function OrderForm({
     return best;
   }, [isDispatcher, form.addressId, form.phone, addresses, calls]);
 
+  // Новая заявка вручную: пробуем подтянуть телефон из последнего звонка
+  // (общая история звонков синхронизируется с устройств, где стоит программа).
+  const autoPhoneRef = useRef("");
+  useEffect(() => {
+    if (!isDispatcher || mode !== "new" || form.id) return;
+    const cur = String(form.phone || "").trim();
+    if (cur && cur !== autoPhoneRef.current) return;
+    const q = normAddr(addressQuery);
+    let lc: (typeof calls)[number] | null = null;
+    if (q) {
+      const exact =
+        addresses.find((a) => a.id === form.addressId) ||
+        addresses.find((a) => normAddr(a.canonical) === q) ||
+        (q.length >= 3
+          ? addresses.find((a) =>
+              normAddr([a.canonical, ...(a.aliases || [])].join(" ")).includes(
+                q,
+              ),
+            )
+          : undefined);
+      if (exact) lc = lastCallForAddress(exact, calls);
+    }
+    if (!lc) {
+      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      let best: (typeof calls)[number] | null = null;
+      for (const c of calls) {
+        if (!c.phone) continue;
+        if (Number(c.incomingAt || 0) < cutoff) continue;
+        if (!best || Number(c.incomingAt || 0) > Number(best.incomingAt || 0))
+          best = c;
+      }
+      lc = best;
+    }
+    const phone = String(lc?.phone || "").trim();
+    if (!phone) return;
+    if (cur === phone) {
+      autoPhoneRef.current = phone;
+      return;
+    }
+    if (!cur && autoPhoneRef.current && phone === autoPhoneRef.current) return;
+    autoPhoneRef.current = phone;
+    update({ phone });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isDispatcher,
+    mode,
+    form.id,
+    form.phone,
+    form.addressId,
+    addressQuery,
+    addresses,
+    calls,
+  ]);
+
   const submit = async () => {
     if (busy) return;
     const address = String(form.addressText || addressQuery || "").trim();
